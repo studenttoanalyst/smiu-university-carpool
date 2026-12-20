@@ -1,5 +1,19 @@
 {
   "name": "@smiu/mobile",
   "version": "0.0.0",
-  "private": true
+  "private": true,
+  "main": "src/App.tsx",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@smiu/contract": "workspace:*",
+    "react": "^19.3.1",
+    "react-native": "^0.89.1",
+    "react-native-image-picker": "^8.3.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4"
+  }
 }
