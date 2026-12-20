@@ -3,3 +3,6 @@
  * Other modules may import this file only.
  */
 export const NOTIFICATIONS_MODULE = "notifications" as const;
+
+export * from "./repository";
+export * from "./service";

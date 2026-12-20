@@ -25,6 +25,11 @@ import {
   type TransactionManager,
   type UnitOfWork,
 } from "@smiu/platform";
+import {
+  InMemoryFileStore,
+  validateCardImage,
+  type FileStore,
+} from "./file-store";
 import type {
   BlockRecord,
   BlockRelation,
@@ -230,12 +235,19 @@ function toProfileView(
   return view;
 }
 
+export interface AdminCredentials {
+  email: string;
+  password: string;
+}
+
 export interface IdentityAccessServiceDeps<Tx> {
   repo: IdentityAccessRepository<Tx>;
   transactionManager: TransactionManager<Tx>;
   eventBus: EventBus;
   clock?: Clock;
   otpSender?: OtpSender;
+  fileStore?: FileStore;
+  adminCredentials?: AdminCredentials;
   onPostCommitError?: (error: unknown, event: DomainEvent) => void;
 }
 
@@ -249,12 +261,19 @@ export class IdentityAccessService<Tx = unknown> {
   private readonly deps: IdentityAccessServiceDeps<Tx>;
   private readonly clock: Clock;
   private readonly otpSender: OtpSender;
+  private readonly fileStore: FileStore;
+  private readonly adminCredentials: AdminCredentials;
 
   constructor(deps: IdentityAccessServiceDeps<Tx>) {
     this.deps = deps;
     this.repo = deps.repo;
     this.clock = deps.clock ?? systemClock;
     this.otpSender = deps.otpSender ?? new ConsoleOtpSender();
+    this.fileStore = deps.fileStore ?? new InMemoryFileStore();
+    this.adminCredentials = deps.adminCredentials ?? {
+      email: normalizeEmail(process.env.ADMIN_EMAIL ?? "admin@smiu.local"),
+      password: process.env.ADMIN_PASSWORD ?? "admin",
+    };
   }
 
   private async loadProfile(
@@ -548,62 +567,97 @@ export class IdentityAccessService<Tx = unknown> {
     return canChat(scope, target);
   }
 
-  async suspend(targetUserId: string, _reason?: string): Promise<UserProfileView> {
-    return this.setAccountStatus(targetUserId, "suspended", "AccountSuspended");
+  async suspend(targetUserId: string, reason?: string): Promise<UserProfileView> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const { profile, event } = await this.moderateAccountInTx(
+        uow.tx,
+        targetUserId,
+        "suspend",
+        reason,
+      );
+      uow.publish(event);
+      return profile;
+    });
   }
 
   async ban(targetUserId: string, reason?: string): Promise<UserProfileView> {
-    const view = await runUnitOfWork(this.deps, async (uow) => {
-      const tx = uow.tx;
-      const user = await this.repo.findUserById(tx, targetUserId);
-      if (!user) throw notFound("User not found.");
-      const now = this.clock.now();
-      await this.repo.updateUser(tx, targetUserId, {
-        accountStatus: "banned",
-        updatedAt: now,
-      });
+    return runUnitOfWork(this.deps, async (uow) => {
+      const { profile, event } = await this.moderateAccountInTx(
+        uow.tx,
+        targetUserId,
+        "ban",
+        reason,
+      );
+      uow.publish(event);
+      return profile;
+    });
+  }
+
+  async reinstate(targetUserId: string): Promise<UserProfileView> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const { profile, event } = await this.moderateAccountInTx(
+        uow.tx,
+        targetUserId,
+        "reinstate",
+      );
+      uow.publish(event);
+      return profile;
+    });
+  }
+
+  /**
+   * Apply a moderation status change inside an existing transaction and
+   * return the event for the caller to publish (keeps moderation atomic).
+   */
+  async moderateAccountInTx(
+    tx: Tx,
+    targetUserId: string,
+    action: "suspend" | "ban" | "reinstate",
+    reason?: string,
+  ): Promise<{ profile: UserProfileView; event: DomainEvent }> {
+    const user = await this.repo.findUserById(tx, targetUserId);
+    if (!user) throw notFound("User not found.");
+    const now = this.clock.now();
+
+    let nextStatus: AccountStatus;
+    let eventType: "AccountSuspended" | "AccountBanned" | "AccountReinstated";
+    if (action === "suspend") {
+      nextStatus = "suspended";
+      eventType = "AccountSuspended";
+    } else if (action === "ban") {
+      nextStatus = "banned";
+      eventType = "AccountBanned";
+    } else {
+      nextStatus = "active";
+      eventType = "AccountReinstated";
+    }
+
+    await this.repo.updateUser(tx, targetUserId, {
+      accountStatus: nextStatus,
+      updatedAt: now,
+    });
+    if (action === "suspend" || action === "ban") {
       await this.repo.deleteSessionsByUserId(tx, targetUserId);
+    }
+    if (action === "ban") {
       await this.repo.insertBannedEmailHash(tx, {
         emailHash: hashEmail(user.email),
         reason: reason ?? null,
         bannedAt: now,
       });
-      const updated = { ...user, accountStatus: "banned" as const, updatedAt: now };
-      const profile = await this.buildProfileView(tx, updated, true);
-      if (!profile) throw notFound("User not found.");
-      uow.publish({ type: "AccountBanned", payload: { userId: targetUserId } });
-      return profile;
-    });
-    return view;
-  }
+    }
 
-  async reinstate(targetUserId: string): Promise<UserProfileView> {
-    return this.setAccountStatus(targetUserId, "active", "AccountReinstated");
-  }
-
-  private async setAccountStatus(
-    targetUserId: string,
-    status: AccountStatus,
-    eventType: "AccountSuspended" | "AccountReinstated",
-  ): Promise<UserProfileView> {
-    return runUnitOfWork(this.deps, async (uow) => {
-      const tx = uow.tx;
-      const user = await this.repo.findUserById(tx, targetUserId);
-      if (!user) throw notFound("User not found.");
-      const now = this.clock.now();
-      await this.repo.updateUser(tx, targetUserId, {
-        accountStatus: status,
-        updatedAt: now,
-      });
-      if (status === "suspended") {
-        await this.repo.deleteSessionsByUserId(tx, targetUserId);
-      }
-      const updated = { ...user, accountStatus: status, updatedAt: now };
-      const profile = await this.buildProfileView(tx, updated, true);
-      if (!profile) throw notFound("User not found.");
-      uow.publish({ type: eventType, payload: { userId: targetUserId } });
-      return profile;
-    });
+    const updated: UserRecord = {
+      ...user,
+      accountStatus: nextStatus,
+      updatedAt: now,
+    };
+    const profile = await this.buildProfileView(tx, updated, true);
+    if (!profile) throw notFound("User not found.");
+    return {
+      profile,
+      event: { type: eventType, payload: { userId: targetUserId } },
+    };
   }
 
   async submitCard(
@@ -624,6 +678,132 @@ export class IdentityAccessService<Tx = unknown> {
         cardFilePath,
         createdAt: this.clock.now(),
       });
+    });
+  }
+
+  async submitCardUpload(
+    userId: string,
+    upload: { bytes: Buffer; contentType: string },
+  ): Promise<VerificationRequestRecord> {
+    try {
+      validateCardImage(upload);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "";
+      if (reason === "UNSUPPORTED_CARD_TYPE") {
+        throw badRequest("Unsupported card image type. Use JPEG or PNG.");
+      }
+      if (reason === "CARD_IMAGE_TOO_LARGE") {
+        throw badRequest("Card image must be 5 MB or smaller.");
+      }
+      throw badRequest("Card image is required.");
+    }
+    const path = await this.fileStore.save(upload);
+    try {
+      return await this.submitCard(userId, path);
+    } catch (error) {
+      await this.fileStore.delete(path);
+      throw error;
+    }
+  }
+
+  async listPendingVerificationRequestsInTx(
+    tx: Tx,
+  ): Promise<Array<{ verification: VerificationRequestRecord; fullName: string }>> {
+    const requests = await this.repo.listVerificationRequestsByStatus(
+      tx,
+      "pending",
+    );
+    const result: Array<{
+      verification: VerificationRequestRecord;
+      fullName: string;
+    }> = [];
+    for (const verification of requests) {
+      const user = await this.repo.findUserById(tx, verification.userId);
+      if (!user) continue;
+      const profile = await this.repo.findProfileByUserId(tx, verification.userId);
+      result.push({ verification, fullName: profile?.fullName ?? "" });
+    }
+    return result;
+  }
+
+  async getVerificationRequestByIdInTx(
+    tx: Tx,
+    id: string,
+  ): Promise<VerificationRequestRecord | null> {
+    return this.repo.findVerificationRequestById(tx, id);
+  }
+
+  async decideVerificationInTx(
+    tx: Tx,
+    input: {
+      verificationId: string;
+      decision: "approved" | "rejected";
+      reason?: string;
+      adminId: string;
+      now?: Date;
+    },
+  ): Promise<VerificationRequestRecord> {
+    const existing = await this.repo.findVerificationRequestById(
+      tx,
+      input.verificationId,
+    );
+    if (!existing) throw notFound("Verification request not found.");
+    if (existing.status !== "pending") {
+      throw conflict("Verification request already decided.");
+    }
+    const now = input.now ?? this.clock.now();
+    const updated = await this.repo.updateVerificationRequest(
+      tx,
+      input.verificationId,
+      {
+        status: input.decision,
+        reason: input.reason ?? null,
+        decidedBy: input.adminId,
+        decidedAt: now,
+      },
+    );
+    if (!updated) throw notFound("Verification request not found.");
+    return updated;
+  }
+
+  async adminLogin(input: {
+    email: string;
+    password: string;
+  }): Promise<{ token: string; user: UserProfileView }> {
+    const email = normalizeEmail(input.email);
+    if (
+      email !== normalizeEmail(this.adminCredentials.email) ||
+      input.password !== this.adminCredentials.password
+    ) {
+      throw unauthorized("Invalid admin credentials.");
+    }
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const now = this.clock.now();
+      let user = await this.repo.findUserByEmail(tx, email);
+      if (!user) {
+        user = await this.repo.insertUser(tx, {
+          email,
+          accountStatus: "active",
+          lastActiveAt: now,
+          createdAt: now,
+        });
+        await this.repo.insertProfile(tx, { userId: user.id });
+      } else if (user.accountStatus !== "active") {
+        throw unauthorized("Invalid admin credentials.");
+      }
+      const token = generateOpaqueToken();
+      await this.repo.insertSession(tx, {
+        userId: user.id,
+        tokenHash: hashOpaqueToken(token),
+        kind: "admin",
+        lastUsedAt: now,
+        expiresAt: new Date(now.getTime() + ADMIN_SESSION_TTL_MS),
+        createdAt: now,
+      });
+      const userView = await this.buildProfileView(tx, user, true);
+      if (!userView) throw notFound("Profile not found.");
+      return { token, user: userView };
     });
   }
 

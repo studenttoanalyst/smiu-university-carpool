@@ -3,3 +3,6 @@
  * Other modules may import this file only.
  */
 export const SAFETY_ADMIN_MODULE = "safety-admin" as const;
+
+export * from "./repository";
+export * from "./service";

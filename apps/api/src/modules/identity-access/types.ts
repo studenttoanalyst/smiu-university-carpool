@@ -222,6 +222,24 @@ export interface IdentityAccessRepository<Tx = unknown> {
     tx: Tx,
     userId: string,
   ): Promise<VerificationRequestRecord | null>;
+  findVerificationRequestById(
+    tx: Tx,
+    id: string,
+  ): Promise<VerificationRequestRecord | null>;
+  listVerificationRequestsByStatus(
+    tx: Tx,
+    status: "pending" | "approved" | "rejected" | "revoked",
+  ): Promise<VerificationRequestRecord[]>;
+  updateVerificationRequest(
+    tx: Tx,
+    id: string,
+    patch: Partial<
+      Pick<
+        VerificationRequestRecord,
+        "status" | "reason" | "decidedBy" | "decidedAt"
+      >
+    >,
+  ): Promise<VerificationRequestRecord | null>;
 
   findBannedEmailHash(
     tx: Tx,

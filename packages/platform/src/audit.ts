@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { desc } from "drizzle-orm";
 import { systemClock, type Clock } from "./clock";
 import { auditEntry } from "./db/schema";
 
@@ -17,6 +19,27 @@ export interface AuditWriteResult {
   targetId: string | null;
   metadata: Record<string, unknown> | null;
   createdAt: Date;
+}
+
+export type AuditEntryRecord = AuditWriteResult;
+
+export interface AuditQueryOptions {
+  limit?: number;
+}
+
+/**
+ * Platform-owned audit log port. Every admin read/action writes through this
+ * so the entry stays in the same transaction as the audited work (ADR-09).
+ */
+export interface AuditLog<Tx = unknown> {
+  append(tx: Tx, input: AuditEntryInput): Promise<AuditWriteResult>;
+  list(tx: Tx, options?: AuditQueryOptions): Promise<AuditEntryRecord[]>;
+}
+
+/** Minimal shape accepted by Drizzle's query builder. */
+export interface AuditReader {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  select: (...args: any[]) => any;
 }
 
 /**
@@ -60,5 +83,68 @@ export async function appendAudit(
     targetId: row.targetId ?? null,
     metadata: row.metadata ?? null,
     createdAt: row.createdAt as Date,
+  };
+}
+
+/** Read audit entries newest first. */
+export async function listAuditEntries(
+  db: AuditReader,
+  options: AuditQueryOptions = {},
+): Promise<AuditEntryRecord[]> {
+  const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
+  const rows = (await db
+    .select()
+    .from(auditEntry)
+    .orderBy(desc(auditEntry.createdAt))
+    .limit(limit)) as AuditEntryRecord[];
+  return rows.map((row) => ({
+    id: row.id,
+    actorId: row.actorId ?? null,
+    action: row.action,
+    targetType: row.targetType ?? null,
+    targetId: row.targetId ?? null,
+    metadata: row.metadata ?? null,
+    createdAt: row.createdAt,
+  }));
+}
+
+/** In-memory audit log for tests and the local demo wiring. */
+export function createInMemoryAuditLog(): AuditLog<unknown> & {
+  entries: AuditEntryRecord[];
+} {
+  const entries: AuditEntryRecord[] = [];
+  return {
+    entries,
+    async append(_tx, input) {
+      const created: AuditEntryRecord = {
+        id: randomUUID(),
+        actorId: input.actorId ?? null,
+        action: input.action,
+        targetType: input.targetType ?? null,
+        targetId: input.targetId ?? null,
+        metadata: input.metadata ?? null,
+        createdAt: systemClock.now(),
+      };
+      entries.push(created);
+      return { ...created };
+    },
+    async list(_tx, options = {}) {
+      const limit = Math.max(1, Math.min(options.limit ?? 100, 500));
+      return [...entries]
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(0, limit)
+        .map((entry) => ({ ...entry }));
+    },
+  };
+}
+
+/** Drizzle-backed audit log combining append and list. */
+export function createDrizzleAuditLog(
+  db: AuditInserter & AuditReader,
+  clock: Clock = systemClock,
+): AuditLog<unknown> {
+  return {
+    append: (_tx, input) => appendAudit(db, input, clock),
+    list: (_tx, options) => listAuditEntries(db, options),
   };
 }

@@ -287,6 +287,23 @@ export function createInMemoryIdentityRepository(
       }
       return latest ? { ...latest, createdAt: cloneDate(latest.createdAt) } : null;
     },
+    async findVerificationRequestById(_tx, id) {
+      const row = state.verifications.get(id);
+      return row ? { ...row, createdAt: cloneDate(row.createdAt) } : null;
+    },
+    async listVerificationRequestsByStatus(_tx, status) {
+      return [...state.verifications.values()]
+        .filter((row) => row.status === status)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+        .map((row) => ({ ...row, createdAt: cloneDate(row.createdAt) }));
+    },
+    async updateVerificationRequest(_tx, id, patch) {
+      const row = state.verifications.get(id);
+      if (!row) return null;
+      const updated: VerificationRequestRecord = { ...row, ...patch };
+      state.verifications.set(id, updated);
+      return { ...updated, createdAt: cloneDate(updated.createdAt) };
+    },
 
     async findBannedEmailHash(_tx, emailHash) {
       const row = state.bannedEmails.get(emailHash);

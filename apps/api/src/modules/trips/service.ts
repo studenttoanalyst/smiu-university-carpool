@@ -555,6 +555,38 @@ export class TripsService<Tx = unknown> {
     );
   }
 
+  /**
+   * In-transaction reaction to account moderation: pause active trips on
+   * suspend or remove them on ban. Returns the IDs that changed.
+   */
+  async setTripsStatusByDriverInTx(
+    tx: Tx,
+    driverId: string,
+    mode: "pause" | "remove",
+  ): Promise<string[]> {
+    const trips = await this.repo.listTripsByDriver(tx, driverId);
+    const changed: string[] = [];
+    const now = this.clock.now();
+    for (const trip of trips) {
+      if (mode === "remove") {
+        if (trip.status === "removed") continue;
+        const updated = await this.repo.updateTrip(tx, trip.id, {
+          status: "removed",
+          updatedAt: now,
+        });
+        if (updated) changed.push(trip.id);
+      } else {
+        if (trip.status !== "active") continue;
+        const updated = await this.repo.updateTrip(tx, trip.id, {
+          status: "paused",
+          updatedAt: now,
+        });
+        if (updated) changed.push(trip.id);
+      }
+    }
+    return changed;
+  }
+
   /** Minimal trip info needed by seat-requests inside its transaction. */
   async getTripForSeatRequestInTx(
     tx: Tx,
@@ -573,4 +605,45 @@ export class TripsService<Tx = unknown> {
       driverAccountStatus: profile?.accountStatus ?? "active",
     };
   }
+}
+
+export function registerTripsModerationListeners<Tx>(
+  eventBus: EventBus,
+  service: TripsService<Tx>,
+): () => void {
+  const unsubscribers: Array<() => void> = [];
+
+  unsubscribers.push(
+    eventBus.subscribe("AccountSuspended", async (event, context) => {
+      const userId = event.payload.userId;
+      if (!userId) return;
+      const tripIds = await service.setTripsStatusByDriverInTx(
+        context.tx as Tx,
+        userId,
+        "pause",
+      );
+      for (const tripId of tripIds) {
+        context.publish({ type: "TripPaused", payload: { tripId } });
+      }
+    }),
+  );
+
+  unsubscribers.push(
+    eventBus.subscribe("AccountBanned", async (event, context) => {
+      const userId = event.payload.userId;
+      if (!userId) return;
+      const tripIds = await service.setTripsStatusByDriverInTx(
+        context.tx as Tx,
+        userId,
+        "remove",
+      );
+      for (const tripId of tripIds) {
+        context.publish({ type: "TripRemoved", payload: { tripId } });
+      }
+    }),
+  );
+
+  return () => {
+    for (const unsubscribe of unsubscribers) unsubscribe();
+  };
 }

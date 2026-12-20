@@ -312,6 +312,51 @@ export class SeatRequestsService<Tx = unknown> {
     });
   }
 
+  /**
+   * In-transaction reaction to account moderation: end the user's open seat
+   * requests and release accepted seats through the release funnel.
+   */
+  async handleAccountModerationInTx(
+    tx: Tx,
+    userId: string,
+    publish?: (event: DomainEvent) => void,
+  ): Promise<void> {
+    const requests = await this.repo.listByRider(tx, userId);
+    const now = this.clock.now();
+    for (const request of requests) {
+      if (request.status === "pending") {
+        await this.repo.updateStatusIfCurrent(
+          tx,
+          request.id,
+          "pending",
+          "cancelled",
+          { updatedAt: now },
+        );
+      } else if (request.status === "accepted") {
+        const transitioned = await this.repo.updateStatusIfCurrent(
+          tx,
+          request.id,
+          "accepted",
+          "removed",
+          { decidedAt: now, updatedAt: now },
+        );
+        if (!transitioned) continue;
+        const released = await this.trips.releaseSeatInTx(tx, request.tripId);
+        if (!released) {
+          throw conflict("Seat could not be released.");
+        }
+        publish?.({
+          type: "SeatEnded",
+          payload: {
+            requestId: request.id,
+            tripId: request.tripId,
+            riderId: request.riderId,
+          },
+        });
+      }
+    }
+  }
+
   /** In-transaction reaction to TripRemoved (touches only seat_request). */
   async handleTripRemovedInTx(tx: Tx, tripId: string): Promise<void> {
     const now = this.clock.now();
@@ -341,6 +386,29 @@ export function registerSeatRequestEventListeners<Tx>(
     if (!tripId) return;
     await service.handleTripRemovedInTx(context.tx as Tx, tripId);
   });
+}
+
+export function registerSeatRequestModerationListeners<Tx>(
+  eventBus: EventBus,
+  service: SeatRequestsService<Tx>,
+): () => void {
+  const unsubscribers: Array<() => void> = [];
+  for (const type of ["AccountSuspended", "AccountBanned"] as const) {
+    unsubscribers.push(
+      eventBus.subscribe(type, async (event, context) => {
+        const userId = event.payload.userId;
+        if (!userId) return;
+        await service.handleAccountModerationInTx(
+          context.tx as Tx,
+          userId,
+          (next) => context.publish(next),
+        );
+      }),
+    );
+  }
+  return () => {
+    for (const unsubscribe of unsubscribers) unsubscribe();
+  };
 }
 
 export type { SeatRequestStatus };
