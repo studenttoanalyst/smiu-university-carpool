@@ -3,3 +3,7 @@
  * Other modules may import this file only.
  */
 export const TRIPS_MODULE = "trips" as const;
+
+export * from "./types";
+export * from "./repository";
+export * from "./service";

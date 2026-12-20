@@ -1,0 +1,639 @@
+import { createHash, randomBytes, randomInt } from "node:crypto";
+import {
+  BlockBodySchema,
+  OtpRequestBodySchema,
+  OtpVerifyBodySchema,
+  ProfileUpdateBodySchema,
+  type AccountStatus,
+  type Gender,
+  type OtpRequestBody,
+  type OtpVerifyBody,
+  type ProfileUpdateBody,
+  type VerificationStatus,
+} from "@smiu/contract";
+import {
+  badRequest,
+  conflict,
+  notFound,
+  runUnitOfWork,
+  systemClock,
+  tooManyRequests,
+  unauthorized,
+  type Clock,
+  type DomainEvent,
+  type EventBus,
+  type TransactionManager,
+  type UnitOfWork,
+} from "@smiu/platform";
+import type {
+  BlockRecord,
+  BlockRelation,
+  IdentityAccessRepository,
+  OtpChallengeRecord,
+  ProfileRecord,
+  SessionRecord,
+  UserProfileView,
+  UserRecord,
+  VerificationRequestRecord,
+  VisibilityScope,
+  VisibilityTarget,
+} from "./types";
+import {
+  ADMIN_SESSION_TTL_MS,
+  MOBILE_SESSION_TTL_MS,
+  OTP_MAX_ATTEMPTS,
+  OTP_MAX_CODES_PER_HOUR,
+  OTP_TTL_MS,
+  TERMS_VERSION,
+} from "./types";
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function hashEmail(email: string): string {
+  return createHash("sha256").update(normalizeEmail(email)).digest("hex");
+}
+
+export function hashOpaqueToken(token: string): string {
+  return createHash("sha256").update(token).digest("hex");
+}
+
+export function generateOpaqueToken(): string {
+  // 256 bits of randomness; only the hash is stored server-side (ADR-08).
+  return randomBytes(32).toString("base64url");
+}
+
+function hashOtpCode(email: string, code: string): string {
+  return createHash("sha256").update(`${normalizeEmail(email)}:${code}`).digest("hex");
+}
+
+function generateOtpCode(): string {
+  return String(randomInt(0, 1_000_000)).padStart(6, "0");
+}
+
+function sameHash(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+export interface OtpSender {
+  send(email: string, code: string): Promise<void>;
+}
+
+export class ConsoleOtpSender implements OtpSender {
+  async send(email: string, code: string): Promise<void> {
+    console.info(`[otp] ${email}: ${code}`);
+  }
+}
+
+export class FakeOtpSender implements OtpSender {
+  private readonly sent = new Map<string, string[]>();
+  public sends = 0;
+
+  async send(email: string, code: string): Promise<void> {
+    this.sends += 1;
+    const list = this.sent.get(email) ?? [];
+    list.push(code);
+    this.sent.set(email, list);
+  }
+
+  lastCode(email: string): string | undefined {
+    const list = this.sent.get(normalizeEmail(email));
+    return list?.[list.length - 1];
+  }
+
+  codesFor(email: string): string[] {
+    return [...(this.sent.get(normalizeEmail(email)) ?? [])];
+  }
+
+  clear(): void {
+    this.sent.clear();
+    this.sends = 0;
+  }
+}
+
+/**
+ * Compute the central visibility policy once per request (ADR-03).
+ * Returns plain data so every module can apply the same filters.
+ */
+export function visibilityScope(
+  viewer: UserRecord,
+  profile: ProfileRecord,
+  blockRelations: ReadonlyArray<BlockRelation>,
+): VisibilityScope {
+  const blocked = new Set<string>();
+  for (const relation of blockRelations) {
+    if (relation.blockerId === viewer.id) {
+      blocked.add(relation.blockedId);
+    } else if (relation.blockedId === viewer.id) {
+      blocked.add(relation.blockerId);
+    }
+  }
+  return {
+    viewerId: viewer.id,
+    viewerAccountStatus: viewer.accountStatus,
+    blockedUserIds: [...blocked].sort(),
+    womenOnlyAllowed: profile.gender === "female",
+  };
+}
+
+export function canSee(scope: VisibilityScope, target: VisibilityTarget): boolean {
+  if (scope.viewerAccountStatus !== "active") return false;
+  if (target.ownerId === scope.viewerId) return true;
+  if (target.ownerAccountStatus && target.ownerAccountStatus !== "active") {
+    return false;
+  }
+  if (target.status && target.status !== "active") return false;
+  if (scope.blockedUserIds.includes(target.ownerId)) return false;
+  if (target.womenOnly && !scope.womenOnlyAllowed) return false;
+  return true;
+}
+
+export function canRequest(
+  scope: VisibilityScope,
+  target: VisibilityTarget,
+): boolean {
+  if (target.ownerId === scope.viewerId) return false;
+  if (target.status && target.status !== "active") return false;
+  return canSee(scope, target);
+}
+
+export function canChat(scope: VisibilityScope, target: VisibilityTarget): boolean {
+  if (target.ownerId === scope.viewerId) return false;
+  return canSee(scope, target);
+}
+
+/**
+ * Hidden resources throw the same NOT_FOUND error as missing IDs (ADR-03).
+ */
+export function assertCanSee(
+  scope: VisibilityScope,
+  target: VisibilityTarget,
+  message = "Resource not found.",
+): void {
+  if (!canSee(scope, target)) throw notFound(message);
+}
+
+export function assertCanRequest(
+  scope: VisibilityScope,
+  target: VisibilityTarget,
+  message = "Resource not found.",
+): void {
+  if (!canRequest(scope, target)) throw notFound(message);
+}
+
+export function assertCanChat(
+  scope: VisibilityScope,
+  target: VisibilityTarget,
+  message = "Resource not found.",
+): void {
+  if (!canChat(scope, target)) throw notFound(message);
+}
+
+function mapVerificationStatus(
+  verification: VerificationRequestRecord | null,
+): VerificationStatus {
+  if (!verification) return "unverified";
+  switch (verification.status) {
+    case "approved":
+      return "verified";
+    case "pending":
+      return "pending";
+    case "rejected":
+      return "rejected";
+    case "revoked":
+      return "revoked";
+  }
+}
+
+function toProfileView(
+  user: UserRecord,
+  profile: ProfileRecord,
+  verification: VerificationRequestRecord | null,
+  termsAccepted: boolean,
+): UserProfileView {
+  const view: UserProfileView = {
+    id: user.id,
+    fullName: profile.fullName,
+    gender: profile.gender,
+    verificationStatus: mapVerificationStatus(verification),
+    accountStatus: user.accountStatus,
+    termsAccepted,
+  };
+  if (profile.department !== null) view.department = profile.department;
+  if (profile.semester !== null) view.semester = profile.semester;
+  return view;
+}
+
+export interface IdentityAccessServiceDeps<Tx> {
+  repo: IdentityAccessRepository<Tx>;
+  transactionManager: TransactionManager<Tx>;
+  eventBus: EventBus;
+  clock?: Clock;
+  otpSender?: OtpSender;
+  onPostCommitError?: (error: unknown, event: DomainEvent) => void;
+}
+
+export interface SessionValidationResult {
+  user: UserProfileView;
+  session: SessionRecord;
+}
+
+export class IdentityAccessService<Tx = unknown> {
+  private readonly repo: IdentityAccessRepository<Tx>;
+  private readonly deps: IdentityAccessServiceDeps<Tx>;
+  private readonly clock: Clock;
+  private readonly otpSender: OtpSender;
+
+  constructor(deps: IdentityAccessServiceDeps<Tx>) {
+    this.deps = deps;
+    this.repo = deps.repo;
+    this.clock = deps.clock ?? systemClock;
+    this.otpSender = deps.otpSender ?? new ConsoleOtpSender();
+  }
+
+  private async loadProfile(
+    tx: Tx,
+    user: UserRecord,
+    createIfMissing: boolean,
+  ): Promise<ProfileRecord | null> {
+    const existing = await this.repo.findProfileByUserId(tx, user.id);
+    if (existing) return existing;
+    if (!createIfMissing) return null;
+    return this.repo.insertProfile(tx, { userId: user.id });
+  }
+
+  private async buildProfileView(
+    tx: Tx,
+    user: UserRecord,
+    createProfileIfMissing: boolean,
+  ): Promise<UserProfileView | null> {
+    const profile = await this.loadProfile(tx, user, createProfileIfMissing);
+    if (!profile) return null;
+    const [verification, termsAccepted] = await Promise.all([
+      this.repo.findLatestVerificationByUserId(tx, user.id),
+      this.repo.hasTermsAcceptance(tx, user.id, TERMS_VERSION),
+    ]);
+    return toProfileView(user, profile, verification, termsAccepted);
+  }
+
+  async requestOtp(input: OtpRequestBody): Promise<{ accepted: true }> {
+    const parsed = OtpRequestBodySchema.parse(input);
+    const email = normalizeEmail(parsed.email);
+    let code = "";
+
+    await runUnitOfWork(this.deps, async (uow) => {
+      const now = this.clock.now();
+      const since = new Date(now.getTime() - 60 * 60 * 1000);
+      const count = await this.repo.countOtpsCreatedSince(uow.tx, email, since);
+      if (count >= OTP_MAX_CODES_PER_HOUR) {
+        throw tooManyRequests("Too many OTP requests. Try again later.");
+      }
+      // A new code cancels all older active challenges for this email.
+      await this.repo.invalidateActiveOtps(uow.tx, email, now);
+      code = generateOtpCode();
+      await this.repo.insertOtp(uow.tx, {
+        email,
+        codeHash: hashOtpCode(email, code),
+        expiresAt: new Date(now.getTime() + OTP_TTL_MS),
+        createdAt: now,
+      });
+    });
+
+    // External delivery happens after commit and never reveals account existence.
+    await this.otpSender.send(email, code);
+    return { accepted: true };
+  }
+
+  async verifyOtp(input: OtpVerifyBody): Promise<{ token: string; user: UserProfileView }> {
+    const parsed = OtpVerifyBodySchema.parse(input);
+    const email = normalizeEmail(parsed.email);
+
+    type VerifyOutcome =
+      | { ok: false }
+      | { ok: true; token: string; user: UserProfileView };
+
+    const outcome = await runUnitOfWork(this.deps, async (uow): Promise<VerifyOutcome> => {
+      const tx = uow.tx;
+      const now = this.clock.now();
+
+      const banned = await this.repo.findBannedEmailHash(tx, hashEmail(email));
+      if (banned) return { ok: false };
+
+      const challenge = await this.repo.findLatestOtpForEmail(tx, email);
+      if (!challenge) return { ok: false };
+      if (
+        challenge.consumedAt !== null ||
+        challenge.invalidatedAt !== null ||
+        challenge.expiresAt.getTime() <= now.getTime() ||
+        challenge.attempts >= OTP_MAX_ATTEMPTS
+      ) {
+        return { ok: false };
+      }
+
+      const expectedHash = hashOtpCode(email, parsed.code);
+      if (!sameHash(expectedHash, challenge.codeHash)) {
+        await this.repo.incrementOtpAttempts(tx, challenge.id);
+        return { ok: false };
+      }
+
+      let user = await this.repo.findUserByEmail(tx, email);
+      if (user && user.accountStatus !== "active") {
+        return { ok: false };
+      }
+
+      const consumed = await this.repo.consumeOtpIfValid(tx, challenge.id, now);
+      if (!consumed) return { ok: false };
+
+      if (!user) {
+        user = await this.repo.insertUser(tx, {
+          email,
+          accountStatus: "active",
+          lastActiveAt: now,
+          createdAt: now,
+        });
+        await this.repo.insertProfile(tx, { userId: user.id });
+      } else {
+        const updated = await this.repo.updateUser(tx, user.id, {
+          lastActiveAt: now,
+          updatedAt: now,
+        });
+        if (updated) user = updated;
+      }
+
+      const token = generateOpaqueToken();
+      await this.repo.insertSession(tx, {
+        userId: user.id,
+        tokenHash: hashOpaqueToken(token),
+        kind: "mobile",
+        lastUsedAt: now,
+        expiresAt: new Date(now.getTime() + MOBILE_SESSION_TTL_MS),
+        createdAt: now,
+      });
+
+      const profileView = await this.buildProfileView(tx, user, true);
+      if (!profileView) return { ok: false };
+      return { ok: true, token, user: profileView };
+    });
+
+    if (!outcome.ok) {
+      throw badRequest("Invalid or expired code.");
+    }
+    return { token: outcome.token, user: outcome.user };
+  }
+
+  async validateSession(rawToken: string | null | undefined): Promise<SessionValidationResult> {
+    if (!rawToken || rawToken.trim().length === 0) {
+      throw unauthorized("Invalid or expired session.");
+    }
+    const tokenHash = hashOpaqueToken(rawToken);
+
+    const result = await runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const now = this.clock.now();
+      const session = await this.repo.findSessionByTokenHash(tx, tokenHash);
+      if (!session) return null;
+      if (session.expiresAt.getTime() <= now.getTime()) {
+        await this.repo.deleteSession(tx, session.id);
+        return null;
+      }
+
+      const user = await this.repo.findUserById(tx, session.userId);
+      if (!user || user.accountStatus !== "active") {
+        await this.repo.deleteSession(tx, session.id);
+        return null;
+      }
+
+      const lifetime =
+        session.kind === "admin" ? ADMIN_SESSION_TTL_MS : MOBILE_SESSION_TTL_MS;
+      const updatedSession =
+        (await this.repo.updateSession(tx, session.id, {
+          lastUsedAt: now,
+          expiresAt: new Date(now.getTime() + lifetime),
+        })) ?? session;
+      await this.repo.updateUser(tx, user.id, {
+        lastActiveAt: now,
+        updatedAt: now,
+      });
+
+      const userView = await this.buildProfileView(tx, user, true);
+      if (!userView) return null;
+      return { user: userView, session: updatedSession };
+    });
+
+    if (!result) throw unauthorized("Invalid or expired session.");
+    return result;
+  }
+
+  async logout(rawToken: string | null | undefined): Promise<void> {
+    if (!rawToken || rawToken.trim().length === 0) {
+      throw unauthorized("Invalid or expired session.");
+    }
+    const tokenHash = hashOpaqueToken(rawToken);
+    const found = await runUnitOfWork(this.deps, async (uow) => {
+      const session = await this.repo.findSessionByTokenHash(uow.tx, tokenHash);
+      if (!session) return false;
+      await this.repo.deleteSession(uow.tx, session.id);
+      return true;
+    });
+    if (!found) throw unauthorized("Invalid or expired session.");
+  }
+
+  async getProfile(userId: string): Promise<UserProfileView> {
+    const userView = await runUnitOfWork(this.deps, async (uow) => {
+      const user = await this.repo.findUserById(uow.tx, userId);
+      if (!user) return null;
+      return this.buildProfileView(uow.tx, user, true);
+    });
+    if (!userView) throw notFound("Profile not found.");
+    return userView;
+  }
+
+  /** Same as getProfile but takes an existing transaction. */
+  async getUserProfileInTx(tx: Tx, userId: string): Promise<UserProfileView | null> {
+    const user = await this.repo.findUserById(tx, userId);
+    if (!user) return null;
+    return this.buildProfileView(tx, user, false);
+  }
+
+  async updateProfile(
+    userId: string,
+    input: ProfileUpdateBody,
+  ): Promise<UserProfileView> {
+    const parsed = ProfileUpdateBodySchema.parse(input);
+    const view = await runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const now = this.clock.now();
+      const user = await this.repo.findUserById(tx, userId);
+      if (!user) throw notFound("Profile not found.");
+      await this.repo.updateProfile(tx, userId, {
+        ...(parsed.fullName !== undefined ? { fullName: parsed.fullName } : {}),
+        ...(parsed.gender !== undefined ? { gender: parsed.gender } : {}),
+        ...(parsed.department !== undefined
+          ? { department: parsed.department }
+          : {}),
+        ...(parsed.semester !== undefined ? { semester: parsed.semester } : {}),
+        updatedAt: now,
+      });
+      await this.repo.updateUser(tx, userId, { lastActiveAt: now, updatedAt: now });
+      if (parsed.acceptTerms === true) {
+        await this.repo.insertTermsAcceptance(tx, {
+          userId,
+          termsVersion: TERMS_VERSION,
+          acceptedAt: now,
+        });
+      }
+      const updated = await this.buildProfileView(tx, user, true);
+      if (!updated) throw notFound("Profile not found.");
+      return updated;
+    });
+    return view;
+  }
+
+  async blockUser(blockerId: string, targetUserId: string): Promise<BlockRecord> {
+    const parsed = BlockBodySchema.parse({ targetUserId });
+    if (parsed.targetUserId === blockerId) {
+      throw badRequest("You cannot block yourself.");
+    }
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const target = await this.repo.findUserById(tx, parsed.targetUserId);
+      if (!target) throw notFound("User not found.");
+      const record = await this.repo.insertBlock(tx, {
+        blockerId,
+        blockedId: parsed.targetUserId,
+        createdAt: this.clock.now(),
+      });
+      uow.publish({
+        type: "UserBlocked",
+        payload: {
+          blockId: record.id,
+          blockerId,
+          blockedId: parsed.targetUserId,
+        },
+      });
+      return record;
+    });
+  }
+
+  async visibilityScope(tx: Tx, viewerId: string): Promise<VisibilityScope> {
+    const viewer = await this.repo.findUserById(tx, viewerId);
+    if (!viewer) throw notFound("User not found.");
+    const profile =
+      (await this.repo.findProfileByUserId(tx, viewerId)) ??
+      (await this.repo.insertProfile(tx, { userId: viewerId }));
+    const relations = await this.repo.listBlockRelationsForUser(tx, viewerId);
+    return visibilityScope(viewer, profile, relations);
+  }
+
+  /** Convenience wrapper that opens its own unit of work. */
+  async getVisibilityScope(viewerId: string): Promise<VisibilityScope> {
+    return runUnitOfWork(this.deps, (uow) => this.visibilityScope(uow.tx, viewerId));
+  }
+
+  canSee(scope: VisibilityScope, target: VisibilityTarget): boolean {
+    return canSee(scope, target);
+  }
+
+  canRequest(scope: VisibilityScope, target: VisibilityTarget): boolean {
+    return canRequest(scope, target);
+  }
+
+  canChat(scope: VisibilityScope, target: VisibilityTarget): boolean {
+    return canChat(scope, target);
+  }
+
+  async suspend(targetUserId: string, _reason?: string): Promise<UserProfileView> {
+    return this.setAccountStatus(targetUserId, "suspended", "AccountSuspended");
+  }
+
+  async ban(targetUserId: string, reason?: string): Promise<UserProfileView> {
+    const view = await runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const user = await this.repo.findUserById(tx, targetUserId);
+      if (!user) throw notFound("User not found.");
+      const now = this.clock.now();
+      await this.repo.updateUser(tx, targetUserId, {
+        accountStatus: "banned",
+        updatedAt: now,
+      });
+      await this.repo.deleteSessionsByUserId(tx, targetUserId);
+      await this.repo.insertBannedEmailHash(tx, {
+        emailHash: hashEmail(user.email),
+        reason: reason ?? null,
+        bannedAt: now,
+      });
+      const updated = { ...user, accountStatus: "banned" as const, updatedAt: now };
+      const profile = await this.buildProfileView(tx, updated, true);
+      if (!profile) throw notFound("User not found.");
+      uow.publish({ type: "AccountBanned", payload: { userId: targetUserId } });
+      return profile;
+    });
+    return view;
+  }
+
+  async reinstate(targetUserId: string): Promise<UserProfileView> {
+    return this.setAccountStatus(targetUserId, "active", "AccountReinstated");
+  }
+
+  private async setAccountStatus(
+    targetUserId: string,
+    status: AccountStatus,
+    eventType: "AccountSuspended" | "AccountReinstated",
+  ): Promise<UserProfileView> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const user = await this.repo.findUserById(tx, targetUserId);
+      if (!user) throw notFound("User not found.");
+      const now = this.clock.now();
+      await this.repo.updateUser(tx, targetUserId, {
+        accountStatus: status,
+        updatedAt: now,
+      });
+      if (status === "suspended") {
+        await this.repo.deleteSessionsByUserId(tx, targetUserId);
+      }
+      const updated = { ...user, accountStatus: status, updatedAt: now };
+      const profile = await this.buildProfileView(tx, updated, true);
+      if (!profile) throw notFound("User not found.");
+      uow.publish({ type: eventType, payload: { userId: targetUserId } });
+      return profile;
+    });
+  }
+
+  async submitCard(
+    userId: string,
+    cardFilePath: string,
+  ): Promise<VerificationRequestRecord> {
+    if (!cardFilePath) throw badRequest("Card file path is required.");
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const user = await this.repo.findUserById(tx, userId);
+      if (!user) throw notFound("User not found.");
+      const pending = await this.repo.findLatestVerificationByUserId(tx, userId);
+      if (pending && pending.status === "pending") {
+        throw conflict("A verification request is already pending.");
+      }
+      return this.repo.insertVerificationRequest(tx, {
+        userId,
+        cardFilePath,
+        createdAt: this.clock.now(),
+      });
+    });
+  }
+
+  /** Scheduled cleanup: remove challenges past their expiry. */
+  async removeExpiredOtps(now: Date = this.clock.now()): Promise<number> {
+    return runUnitOfWork(this.deps, (uow) =>
+      this.repo.deleteExpiredOtps(uow.tx, now),
+    );
+  }
+}
+
+export type { ProfileUpdateBody };
+export type IdentityGender = Gender;

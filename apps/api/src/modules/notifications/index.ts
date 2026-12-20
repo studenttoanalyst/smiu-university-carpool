@@ -1,5 +1,5 @@
 /**
  * Public entry point for the notifications module (ADR-02).
- * It depends only on packages/platform.
+ * Other modules may import this file only.
  */
 export const NOTIFICATIONS_MODULE = "notifications" as const;

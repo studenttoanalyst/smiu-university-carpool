@@ -3,3 +3,7 @@
  * Other modules may import this file only.
  */
 export const IDENTITY_ACCESS_MODULE = "identity-access" as const;
+
+export * from "./types";
+export * from "./repository";
+export * from "./service";

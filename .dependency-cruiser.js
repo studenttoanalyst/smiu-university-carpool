@@ -76,8 +76,9 @@ module.exports = {
       severity: "error",
       from: { path: "^apps/api/src/modules/([^/]+)/" },
       to: {
-        path: "^apps/api/src/modules/([^/]+)/",
-        pathNot: "^apps/api/src/modules/$1/index\\.ts$",
+        path: "^apps/api/src/modules/[^/]+/",
+        pathNot:
+          "^(apps/api/src/modules/$1/|apps/api/src/modules/[^/]+/index\\.ts$)",
       },
     },
     {

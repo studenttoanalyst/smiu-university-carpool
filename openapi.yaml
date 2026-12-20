@@ -1,0 +1,885 @@
+openapi: 3.1.0
+info:
+  title: SMIU University Carpool API
+  version: 1.0.0
+  description: >
+    API contract for the SMIU University Carpool modular monolith backend
+    (ADR-01 to ADR-15). Covers Auth/OTP, Profile & Student Card Verification,
+    Places, Trips & Search, Seat Requests, Chat (HTTP + polling fallback),
+    Notifications, Safety (Block/Report), and Admin Moderation.
+    Visibility rule (ADR-03): hidden/blocked/suspended/women-only ineligible
+    resources MUST return 404 Not Found with the exact same payload as a missing ID.
+
+servers:
+  - url: http://localhost:3000/api/v1
+    description: Local demo server (laptop hotspot / Docker Compose)
+
+tags:
+  - name: Auth
+    description: OTP sign-in, session verification, and sign-out (Identity & Access)
+  - name: Profile & Verification
+    description: User profile, terms, gender, student-card upload & status (Identity & Access)
+  - name: Places
+    description: Search over 373 curated places and suggestions (Places)
+  - name: Trips
+    description: Recurring weekly trips and route-matched search (Trips)
+  - name: Seat Requests
+    description: Request, accept, reject, withdraw, and remove seats atomically (Seat Requests)
+  - name: Chat
+    description: Ordered private messaging with client UUID deduplication (Chat)
+  - name: Notifications
+    description: In-app inbox and unread counts (Notifications)
+  - name: Safety
+    description: Block users and file safety reports (Identity & Access / Safety & Admin)
+  - name: Admin
+    description: Verification queue, reports, moderation, trip takedown, places, audit log (Safety & Admin)
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque-256bit-token
+      description: Mobile session token (30-day rolling lifetime, hashed server-side)
+    adminCookie:
+      type: apiKey
+      in: cookie
+      name: smiu_admin_session
+      description: Admin web HttpOnly, SameSite=Strict cookie (8-hour rolling lifetime)
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: NOT_FOUND
+        message:
+          type: string
+          example: Resource not found.
+        details:
+          type: object
+          additionalProperties: true
+
+    OtpRequestBody:
+      type: object
+      required: [email]
+      properties:
+        email:
+          type: string
+          format: email
+          example: owais@example.com
+
+    OtpVerifyBody:
+      type: object
+      required: [email, code]
+      properties:
+        email:
+          type: string
+          format: email
+        code:
+          type: string
+          pattern: '^[0-9]{6}$'
+          example: "123456"
+
+    SessionResponse:
+      type: object
+      required: [token, user]
+      properties:
+        token:
+          type: string
+          description: Returned once; only its hash is stored server-side.
+        user:
+          $ref: '#/components/schemas/UserProfile'
+
+    UserProfile:
+      type: object
+      required: [id, fullName, gender, verificationStatus, accountStatus]
+      properties:
+        id:
+          type: string
+          format: uuid
+        fullName:
+          type: string
+        gender:
+          type: string
+          enum: [female, male, not_specified]
+        department:
+          type: string
+        semester:
+          type: string
+        verificationStatus:
+          type: string
+          enum: [unverified, pending, verified, rejected, revoked]
+        accountStatus:
+          type: string
+          enum: [active, suspended, banned]
+        termsAccepted:
+          type: boolean
+
+    Place:
+      type: object
+      required: [id, name, type, lat, lng]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        aliases:
+          type: array
+          items:
+            type: string
+        type:
+          type: string
+          example: campus
+        nearbyArea:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+
+    TripCreateBody:
+      type: object
+      required: [stopPlaceIds, daysOfWeek, departureTime, seatsOffered, contributionPkr, vehicleType]
+      properties:
+        stopPlaceIds:
+          type: array
+          minItems: 2
+          maxItems: 5
+          items:
+            type: string
+            format: uuid
+        daysOfWeek:
+          type: array
+          minItems: 1
+          items:
+            type: integer
+            minimum: 1
+            maximum: 7
+        departureTime:
+          type: string
+          example: "08:00"
+        seatsOffered:
+          type: integer
+          minimum: 1
+          maximum: 6
+        contributionPkr:
+          type: integer
+          minimum: 0
+        vehicleType:
+          type: string
+          enum: [car, bike]
+        womenOnly:
+          type: boolean
+          default: false
+        notes:
+          type: string
+          maxLength: 500
+
+    TripSummary:
+      type: object
+      required: [id, driverName, driverVerified, status, seatsOffered, seatsTaken, contributionPkr, vehicleType, womenOnly]
+      properties:
+        id:
+          type: string
+          format: uuid
+        driverId:
+          type: string
+          format: uuid
+        driverName:
+          type: string
+        driverVerified:
+          type: boolean
+        status:
+          type: string
+          enum: [active, paused, removed]
+        stops:
+          type: array
+          items:
+            $ref: '#/components/schemas/Place'
+        daysOfWeek:
+          type: array
+          items:
+            type: integer
+        departureTime:
+          type: string
+        seatsOffered:
+          type: integer
+        seatsTaken:
+          type: integer
+        contributionPkr:
+          type: integer
+        vehicleType:
+          type: string
+          enum: [car, bike]
+        womenOnly:
+          type: boolean
+        pickupDistanceKm:
+          type: number
+
+    SeatRequestBody:
+      type: object
+      required: [tripId]
+      properties:
+        tripId:
+          type: string
+          format: uuid
+        note:
+          type: string
+          maxLength: 300
+
+    SeatRequest:
+      type: object
+      required: [id, tripId, riderId, status, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tripId:
+          type: string
+          format: uuid
+        riderId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [pending, accepted, rejected, withdrawn, removed, expired, cancelled]
+        note:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    ChatMessageBody:
+      type: object
+      required: [clientMessageId, body]
+      properties:
+        clientMessageId:
+          type: string
+          format: uuid
+          description: Client-generated UUID for idempotent retries (ADR-07)
+        body:
+          type: string
+          minLength: 1
+          maxLength: 1000
+
+    ChatMessage:
+      type: object
+      required: [id, conversationId, senderId, sequenceNumber, clientMessageId, body, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        conversationId:
+          type: string
+          format: uuid
+        senderId:
+          type: string
+          format: uuid
+        sequenceNumber:
+          type: integer
+          description: Consecutive per-conversation sequence number (source of truth for ordering)
+        clientMessageId:
+          type: string
+          format: uuid
+        body:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    NotificationItem:
+      type: object
+      required: [id, type, title, read, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+        title:
+          type: string
+        body:
+          type: string
+        read:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    ReportBody:
+      type: object
+      required: [targetUserId, reason]
+      properties:
+        targetUserId:
+          type: string
+          format: uuid
+        tripId:
+          type: string
+          format: uuid
+        conversationId:
+          type: string
+          format: uuid
+        reason:
+          type: string
+        details:
+          type: string
+          maxLength: 1000
+
+  responses:
+    NotFound:
+      description: Resource does not exist or is hidden by visibility rules (ADR-03)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing, expired, or revoked session
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+paths:
+  # --- Auth ---
+  /auth/otp/request:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Request a 6-digit OTP code (same response whether email exists or not)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpRequestBody'
+      responses:
+        '200':
+          description: Accepted (rate-limited to 3 codes/hour)
+        '429':
+          description: Rate limit exceeded
+
+  /auth/otp/verify:
+    post:
+      tags: [Auth]
+      security: []
+      summary: Verify 6-digit OTP and create a server-side session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OtpVerifyBody'
+      responses:
+        '200':
+          description: Authenticated session created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '400':
+          description: Invalid or expired code (max 5 attempts)
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Delete current session
+      responses:
+        '204':
+          description: Signed out
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # --- Profile & Verification ---
+  /profile/me:
+    get:
+      tags: [Profile & Verification]
+      summary: Get current user profile
+      responses:
+        '200':
+          description: Profile details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserProfile'
+    patch:
+      tags: [Profile & Verification]
+      summary: Update profile and accept terms
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                fullName: { type: string }
+                gender: { type: string, enum: [female, male, not_specified] }
+                department: { type: string }
+                semester: { type: string }
+                acceptTerms: { type: boolean }
+      responses:
+        '200':
+          description: Updated profile
+
+  /verification/card:
+    post:
+      tags: [Profile & Verification]
+      summary: Upload student card image (JPEG/PNG, max 5 MB; metadata stripped)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        '201':
+          description: Verification request submitted (pending admin review)
+        '400':
+          description: Unsupported file type or file too large
+
+  # --- Places ---
+  /places:
+    get:
+      tags: [Places]
+      summary: Search curated list of 373 places (case/punctuation-insensitive, aliases)
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Matching places
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Place'
+
+  /places/suggestions:
+    post:
+      tags: [Places]
+      summary: Suggest a new place for admin review
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+                nearbyArea: { type: string }
+      responses:
+        '201':
+          description: Suggestion submitted
+
+  # --- Trips ---
+  /trips:
+    get:
+      tags: [Trips]
+      summary: Search trips with ADR-03 visibilityScope and ADR-12 route matching
+      parameters:
+        - name: fromPlaceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: toPlaceId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: dayOfWeek
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 7 }
+        - name: vehicleType
+          in: query
+          schema: { type: string, enum: [car, bike] }
+        - name: womenOnly
+          in: query
+          schema: { type: boolean }
+        - name: verifiedOnly
+          in: query
+          schema: { type: boolean }
+        - name: page
+          in: query
+          schema: { type: integer, default: 1 }
+      responses:
+        '200':
+          description: Scoped trip results and exact scoped count
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total, radiusKm]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/TripSummary'
+                  total: { type: integer }
+                  radiusKm: { type: number }
+    post:
+      tags: [Trips]
+      summary: Post a new recurring weekly trip
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TripCreateBody'
+      responses:
+        '201':
+          description: Trip created
+
+  /trips/mine:
+    get:
+      tags: [Trips]
+      summary: List trips posted by the current driver
+      responses:
+        '200':
+          description: Driver's trips
+
+  /trips/{tripId}:
+    get:
+      tags: [Trips]
+      summary: Get single trip detail (hidden items return 404 Not Found)
+      parameters:
+        - name: tripId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Trip detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TripSummary'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Trips]
+      summary: Edit or pause a trip owned by current driver
+      parameters:
+        - name: tripId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Updated trip
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Trips]
+      summary: Remove a trip and cancel live requests (triggers TripRemoved event)
+      parameters:
+        - name: tripId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Removed
+
+  # --- Seat Requests ---
+  /seat-requests:
+    post:
+      tags: [Seat Requests]
+      summary: Request a seat on an active visible trip
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeatRequestBody'
+      responses:
+        '201':
+          description: Seat request created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeatRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /seat-requests/bookings:
+    get:
+      tags: [Seat Requests]
+      summary: List current rider's bookings
+      responses:
+        '200':
+          description: Rider bookings list
+
+  /seat-requests/{requestId}/accept:
+    post:
+      tags: [Seat Requests]
+      summary: Atomically accept a pending request and reserve 1 seat (ADR-04)
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Accepted (repeat-safe if already accepted)
+        '409':
+          description: Trip full, paused, or request already decided
+
+  /seat-requests/{requestId}/reject:
+    post:
+      tags: [Seat Requests]
+      summary: Reject a pending seat request
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Rejected
+
+  /seat-requests/{requestId}/withdraw:
+    post:
+      tags: [Seat Requests]
+      summary: Rider withdraws request / releases seat via endRequest funnel
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Withdrawn
+
+  # --- Chat ---
+  /conversations:
+    get:
+      tags: [Chat]
+      summary: List conversations for accepted pairs
+      responses:
+        '200':
+          description: Conversation list
+
+  /conversations/{conversationId}/messages:
+    get:
+      tags: [Chat]
+      summary: Catch-up / polling endpoint returning messages after a sequence number
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: afterSeq
+          in: query
+          schema: { type: integer, default: 0 }
+      responses:
+        '200':
+          description: Ordered messages after sequence number
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ChatMessage'
+    post:
+      tags: [Chat]
+      summary: Send message (idempotent on clientMessageId; rejected if read-only)
+      parameters:
+        - name: conversationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatMessageBody'
+      responses:
+        '201':
+          description: Message stored (returns existing message on duplicate retry)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatMessage'
+        '403':
+          description: Chat is read-only (blocked/suspended/ended)
+
+  # --- Notifications ---
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List in-app notifications and unread count
+      responses:
+        '200':
+          description: Inbox items
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  unreadCount: { type: integer }
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NotificationItem'
+
+  /notifications/{notificationId}/read:
+    post:
+      tags: [Notifications]
+      summary: Mark a notification as read
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Marked as read
+
+  # --- Safety ---
+  /blocks:
+    post:
+      tags: [Safety]
+      summary: Block a user (triggers UserBlocked in-transaction event)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetUserId]
+              properties:
+                targetUserId: { type: string, format: uuid }
+      responses:
+        '201':
+          description: User blocked
+
+  /reports:
+    post:
+      tags: [Safety]
+      summary: File a safety report
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReportBody'
+      responses:
+        '201':
+          description: Report filed
+
+  # --- Admin ---
+  /admin/auth/login:
+    post:
+      tags: [Admin]
+      security: []
+      summary: Admin sign-in (sets HttpOnly SameSite=Strict cookie)
+      responses:
+        '200':
+          description: Admin session cookie set
+
+  /admin/verifications:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: List pending student-card verification requests
+      responses:
+        '200':
+          description: Verification queue
+
+  /admin/verifications/{verificationId}/card:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Stream private card image (writes AuditEntry before returning bytes)
+      parameters:
+        - name: verificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Image bytes (JPEG/PNG)
+
+  /admin/verifications/{verificationId}/decision:
+    post:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Approve or reject card verification (deletes image file immediately)
+      parameters:
+        - name: verificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [approved, rejected] }
+                reason: { type: string }
+      responses:
+        '200':
+          description: Decision recorded
+
+  /admin/reports:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: List moderation reports
+      responses:
+        '200':
+          description: Reports queue
+
+  /admin/users/{userId}/moderate:
+    post:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Suspend, ban, or reinstate a user (triggers in-transaction cascade)
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action: { type: string, enum: [suspend, ban, reinstate] }
+                reason: { type: string }
+      responses:
+        '200':
+          description: Moderation action applied
+
+  /admin/audit-log:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Read audit log entries
+      responses:
+        '200':
+          description: Audit log entries
