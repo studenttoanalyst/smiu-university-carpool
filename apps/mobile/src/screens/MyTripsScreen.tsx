@@ -110,11 +110,13 @@ export function MyTripsScreen({
   myTripsStore,
   onPostTrip,
   onEditTrip,
+  onOpenBookings,
   onNavigateTab,
 }: {
   myTripsStore: MyTripsStore;
   onPostTrip: () => void;
   onEditTrip: (tripId: string) => void;
+  onOpenBookings: () => void;
   onNavigateTab: (tab: MobileTab) => void;
 }) {
   const state = useStore(myTripsStore);
@@ -149,12 +151,21 @@ export function MyTripsScreen({
     >
       <View style={styles.headerRow}>
         <Text style={styles.title}>My Trips</Text>
-        <PrimaryButton
-          title="+ Post Trip"
-          onPress={onPostTrip}
-          compact
-          style={styles.postButton}
-        />
+        <View style={styles.headerActions}>
+          <Pressable
+            accessibilityRole="button"
+            onPress={onOpenBookings}
+            style={styles.bookingsLink}
+          >
+            <Text style={styles.bookingsLinkText}>My Bookings</Text>
+          </Pressable>
+          <PrimaryButton
+            title="+ Post Trip"
+            onPress={onPostTrip}
+            compact
+            style={styles.postButton}
+          />
+        </View>
       </View>
 
       <View style={styles.segmented}>
@@ -240,6 +251,20 @@ const styles = StyleSheet.create({
     fontSize: 32,
     fontWeight: "700",
     letterSpacing: -0.4,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+  },
+  bookingsLink: {
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.sm,
+  },
+  bookingsLinkText: {
+    color: colors.primary,
+    fontSize: 14,
+    fontWeight: "600",
   },
   postButton: {
     minHeight: 50,

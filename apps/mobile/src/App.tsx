@@ -7,6 +7,7 @@ import {
   InMemoryStorage,
 } from "./state/session";
 import { TripFormStore, MyTripsStore, TripSearchStore } from "./state/trips";
+import { BookingsStore } from "./state/bookings";
 import { useStore } from "./components/useStore";
 import type { MobileTab } from "./components/BottomTabs";
 import { SignInScreen } from "./screens/SignInScreen";
@@ -17,6 +18,8 @@ import { TripsScreen } from "./screens/TripsScreen";
 import { TripDetailScreen } from "./screens/TripDetailScreen";
 import { PostTripScreen } from "./screens/PostTripScreen";
 import { MyTripsScreen } from "./screens/MyTripsScreen";
+import { MyBookingsScreen } from "./screens/MyBookingsScreen";
+import { RequestSeatScreen } from "./screens/RequestSeatScreen";
 import { colors } from "./theme";
 
 type Route =
@@ -25,9 +28,10 @@ type Route =
   | { name: "profileSetup"; mode: "setup" | "edit" }
   | { name: "profile" }
   | { name: "trips" }
-  | { name: "tripDetail"; tripId: string }
+  | { name: "tripDetail"; tripId: string; requestSeatOpen?: boolean }
   | { name: "postTrip"; tripId?: string }
-  | { name: "myTrips" };
+  | { name: "myTrips" }
+  | { name: "myBookings" };
 
 export default function App() {
   const services = useMemo(() => {
@@ -37,10 +41,12 @@ export default function App() {
     const tripSearch = new TripSearchStore(client);
     const tripForm = new TripFormStore(client);
     const myTrips = new MyTripsStore(client);
-    return { client, auth, tripSearch, tripForm, myTrips };
+    const bookings = new BookingsStore(client);
+    return { client, auth, tripSearch, tripForm, myTrips, bookings };
   }, []);
 
   const authState = useStore(services.auth);
+  const tripSearchState = useStore(services.tripSearch);
   const [route, setRoute] = useState<Route>({ name: "signIn" });
 
   useEffect(() => {
@@ -159,11 +165,25 @@ export default function App() {
       );
     case "tripDetail":
       return (
-        <TripDetailScreen
-          searchStore={services.tripSearch}
-          tripId={route.tripId}
-          onBack={() => setRoute({ name: "trips" })}
-        />
+        <>
+          <TripDetailScreen
+            searchStore={services.tripSearch}
+            tripId={route.tripId}
+            onBack={() => setRoute({ name: "trips" })}
+            onRequestSeat={(tripId) =>
+              setRoute({ name: "tripDetail", tripId, requestSeatOpen: true })
+            }
+          />
+          <RequestSeatScreen
+            visible={route.requestSeatOpen === true}
+            trip={tripSearchState.detailTrip}
+            client={services.client}
+            onClose={() =>
+              setRoute({ name: "tripDetail", tripId: route.tripId })
+            }
+            onSubmitted={() => setRoute({ name: "myBookings" })}
+          />
+        </>
       );
     case "postTrip":
       return (
@@ -186,6 +206,15 @@ export default function App() {
           onNavigateTab={navigateTab}
           onPostTrip={() => setRoute({ name: "postTrip" })}
           onEditTrip={(tripId) => setRoute({ name: "postTrip", tripId })}
+          onOpenBookings={() => setRoute({ name: "myBookings" })}
+        />
+      );
+    case "myBookings":
+      return (
+        <MyBookingsScreen
+          bookingsStore={services.bookings}
+          onNavigateTab={navigateTab}
+          onOpenTrip={(tripId) => setRoute({ name: "tripDetail", tripId })}
         />
       );
     default:

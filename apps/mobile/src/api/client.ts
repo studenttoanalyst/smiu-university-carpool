@@ -7,6 +7,8 @@ import {
   PlaceSuggestionBodySchema,
   PlaceSuggestionSchema,
   ProfileUpdateBodySchema,
+  SeatRequestBodySchema,
+  SeatRequestSchema,
   SessionResponseSchema,
   TripCreateBodySchema,
   TripSearchQuerySchema,
@@ -23,6 +25,8 @@ import {
   type PlaceSuggestion,
   type PlaceSuggestionBody,
   type ProfileUpdateBody,
+  type SeatRequestBody,
+  type SeatRequest,
   type SessionResponse,
   type TripCreateBody,
   type TripSearchQuery,
@@ -169,6 +173,11 @@ export interface ApiClientContract {
   pauseTrip(tripId: string): Promise<TripSummary>;
   resumeTrip(tripId: string): Promise<TripSummary>;
   removeTrip(tripId: string): Promise<void>;
+  createSeatRequest(body: SeatRequestBody): Promise<SeatRequest>;
+  listBookings(): Promise<SeatRequest[]>;
+  acceptSeatRequest(requestId: string): Promise<SeatRequest>;
+  rejectSeatRequest(requestId: string): Promise<SeatRequest>;
+  withdrawSeatRequest(requestId: string): Promise<SeatRequest>;
 }
 
 interface RequestOptions<T> {
@@ -439,6 +448,48 @@ export class ApiClient implements ApiClientContract {
     await this.request<void>({
       method: "DELETE",
       path: `/trips/${encodeURIComponent(tripId)}`,
+    });
+  }
+
+  async createSeatRequest(input: SeatRequestBody): Promise<SeatRequest> {
+    const body = SeatRequestBodySchema.parse(input);
+    return this.request<SeatRequest>({
+      method: "POST",
+      path: "/seat-requests",
+      json: body,
+      schema: SeatRequestSchema,
+    });
+  }
+
+  async listBookings(): Promise<SeatRequest[]> {
+    return this.request<SeatRequest[]>({
+      method: "GET",
+      path: "/seat-requests/bookings",
+      schema: z.array(SeatRequestSchema),
+    });
+  }
+
+  async acceptSeatRequest(requestId: string): Promise<SeatRequest> {
+    return this.request<SeatRequest>({
+      method: "POST",
+      path: `/seat-requests/${encodeURIComponent(requestId)}/accept`,
+      schema: SeatRequestSchema,
+    });
+  }
+
+  async rejectSeatRequest(requestId: string): Promise<SeatRequest> {
+    return this.request<SeatRequest>({
+      method: "POST",
+      path: `/seat-requests/${encodeURIComponent(requestId)}/reject`,
+      schema: SeatRequestSchema,
+    });
+  }
+
+  async withdrawSeatRequest(requestId: string): Promise<SeatRequest> {
+    return this.request<SeatRequest>({
+      method: "POST",
+      path: `/seat-requests/${encodeURIComponent(requestId)}/withdraw`,
+      schema: SeatRequestSchema,
     });
   }
 }
