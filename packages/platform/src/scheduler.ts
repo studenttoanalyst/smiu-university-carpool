@@ -54,7 +54,7 @@ function getTimerHost(): TimerHost {
 export class ScheduledJobRunner {
   private readonly clock: Clock;
   private readonly tickIntervalMs: number;
-  private readonly onError?: (job: ScheduledJob, error: unknown) => void;
+  private readonly onError?: ((job: ScheduledJob, error: unknown) => void) | undefined;
   private readonly states = new Map<string, JobState>();
   private timer: unknown = null;
 

@@ -23,7 +23,12 @@
     "drizzle-kit": "^0.31.11"
   },
   "scripts": {
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "drizzle-kit migrate"
+    "db:migrate": "drizzle-kit migrate",
+    "dev": "DATABASE_URL=${DATABASE_URL:-postgresql://carpool:carpool_dev_password@localhost:5432/smiu_carpool} pnpm dlx tsx --env-file=.env src/main.ts",
+    "build": "tsc -p ./tsconfig.api.json",
+    "start": "pnpm dlx tsx dist/main.js"
   }
 }
