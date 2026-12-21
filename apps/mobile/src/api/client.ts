@@ -1,5 +1,12 @@
 import {
+  BlockBodySchema,
+  ChatMessageBodySchema,
+  ChatMessageSchema,
+  ChatMessagesQuerySchema,
+  ConversationSchema,
   ErrorResponseSchema,
+  NotificationListResponseSchema,
+  ReportBodySchema,
   OtpRequestBodySchema,
   OtpVerifyBodySchema,
   PlaceSchema,
@@ -17,11 +24,18 @@ import {
   TripUpdateBodySchema,
   UserProfileSchema,
   VerificationRequestSchema,
+  type BlockBody,
+  type ChatMessage,
+  type ChatMessageBody,
+  type ChatMessagesQuery,
+  type Conversation,
   type ErrorResponse,
+  type NotificationListResponse,
   type OtpRequestBody,
   type OtpVerifyBody,
   type Place,
   type PlaceSearchQuery,
+  type ReportBody,
   type PlaceSuggestion,
   type PlaceSuggestionBody,
   type ProfileUpdateBody,
@@ -178,6 +192,19 @@ export interface ApiClientContract {
   acceptSeatRequest(requestId: string): Promise<SeatRequest>;
   rejectSeatRequest(requestId: string): Promise<SeatRequest>;
   withdrawSeatRequest(requestId: string): Promise<SeatRequest>;
+  listConversations(): Promise<Conversation[]>;
+  listMessages(
+    conversationId: string,
+    afterSeq?: number,
+  ): Promise<ChatMessage[]>;
+  sendMessage(
+    conversationId: string,
+    body: ChatMessageBody,
+  ): Promise<ChatMessage>;
+  listNotifications(): Promise<NotificationListResponse>;
+  markNotificationRead(notificationId: string): Promise<void>;
+  blockUser(body: BlockBody): Promise<void>;
+  reportUser(body: ReportBody): Promise<void>;
 }
 
 interface RequestOptions<T> {
@@ -490,6 +517,75 @@ export class ApiClient implements ApiClientContract {
       method: "POST",
       path: `/seat-requests/${encodeURIComponent(requestId)}/withdraw`,
       schema: SeatRequestSchema,
+    });
+  }
+
+  async listConversations(): Promise<Conversation[]> {
+    return this.request<Conversation[]>({
+      method: "GET",
+      path: "/conversations",
+      schema: z.array(ConversationSchema),
+    });
+  }
+
+  async listMessages(
+    conversationId: string,
+    afterSeq?: number,
+  ): Promise<ChatMessage[]> {
+    const query: Partial<ChatMessagesQuery> =
+      afterSeq !== undefined ? { afterSeq } : {};
+    const parsed = ChatMessagesQuerySchema.parse(query);
+    return this.request<ChatMessage[]>({
+      method: "GET",
+      path: `/conversations/${encodeURIComponent(conversationId)}/messages`,
+      query: { afterSeq: parsed.afterSeq },
+      schema: z.array(ChatMessageSchema),
+    });
+  }
+
+  async sendMessage(
+    conversationId: string,
+    input: ChatMessageBody,
+  ): Promise<ChatMessage> {
+    const body = ChatMessageBodySchema.parse(input);
+    return this.request<ChatMessage>({
+      method: "POST",
+      path: `/conversations/${encodeURIComponent(conversationId)}/messages`,
+      json: body,
+      schema: ChatMessageSchema,
+    });
+  }
+
+  async listNotifications(): Promise<NotificationListResponse> {
+    return this.request<NotificationListResponse>({
+      method: "GET",
+      path: "/notifications",
+      schema: NotificationListResponseSchema,
+    });
+  }
+
+  async markNotificationRead(notificationId: string): Promise<void> {
+    await this.request<void>({
+      method: "POST",
+      path: `/notifications/${encodeURIComponent(notificationId)}/read`,
+    });
+  }
+
+  async blockUser(input: BlockBody): Promise<void> {
+    const body = BlockBodySchema.parse(input);
+    await this.request<void>({
+      method: "POST",
+      path: "/blocks",
+      json: body,
+    });
+  }
+
+  async reportUser(input: ReportBody): Promise<void> {
+    const body = ReportBodySchema.parse(input);
+    await this.request<void>({
+      method: "POST",
+      path: "/reports",
+      json: body,
     });
   }
 }

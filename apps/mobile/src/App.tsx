@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { ChatStore } from "./state/chat";
 import { ActivityIndicator, StyleSheet, View } from "react-native";
 import { createApiClient } from "./api/client";
 import { AuthStore } from "./state/auth";
@@ -20,6 +21,9 @@ import { PostTripScreen } from "./screens/PostTripScreen";
 import { MyTripsScreen } from "./screens/MyTripsScreen";
 import { MyBookingsScreen } from "./screens/MyBookingsScreen";
 import { RequestSeatScreen } from "./screens/RequestSeatScreen";
+import { ChatScreen } from "./screens/ChatScreen";
+import { NotificationsScreen } from "./screens/NotificationsScreen";
+import { SafetyReportScreen } from "./screens/SafetyReportScreen";
 import { colors } from "./theme";
 
 type Route =
@@ -31,7 +35,10 @@ type Route =
   | { name: "tripDetail"; tripId: string; requestSeatOpen?: boolean }
   | { name: "postTrip"; tripId?: string }
   | { name: "myTrips" }
-  | { name: "myBookings" };
+  | { name: "myBookings" }
+  | { name: "chat" }
+  | { name: "notifications" }
+  | { name: "safety"; targetUserId: string; targetName: string; subtitle: string; tripId?: string; conversationId?: string };
 
 export default function App() {
   const services = useMemo(() => {
@@ -42,7 +49,8 @@ export default function App() {
     const tripForm = new TripFormStore(client);
     const myTrips = new MyTripsStore(client);
     const bookings = new BookingsStore(client);
-    return { client, auth, tripSearch, tripForm, myTrips, bookings };
+    const chat = new ChatStore(client);
+    return { client, auth, tripSearch, tripForm, myTrips, bookings, chat };
   }, []);
 
   const authState = useStore(services.auth);
@@ -207,6 +215,31 @@ export default function App() {
           onPostTrip={() => setRoute({ name: "postTrip" })}
           onEditTrip={(tripId) => setRoute({ name: "postTrip", tripId })}
           onOpenBookings={() => setRoute({ name: "myBookings" })}
+        />
+      );
+    case "chat":
+      return (
+        <ChatScreen
+          client={services.client}
+        />
+      );
+    case "notifications":
+      return (
+        <NotificationsScreen
+          client={services.client}
+        />
+      );
+    case "safety":
+      return (
+        <SafetyReportScreen
+          visible={true}
+          targetUserId={route.targetUserId}
+          targetName={route.targetName}
+          subtitle={route.subtitle}
+          tripId={route.tripId}
+          conversationId={route.conversationId}
+          client={services.client}
+          onClose={() => setRoute({ name: "chat" })}
         />
       );
     case "myBookings":
