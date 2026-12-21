@@ -129,8 +129,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   reasonRowSelected: {
-    borderColor: "#3B82F6",
-    backgroundColor: "#EFF5FE",
+    borderColor: colors.primary,
+    backgroundColor: colors.tint,
   },
   radioOuter: {
     width: 20,
@@ -142,13 +142,13 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   radioOuterSelected: {
-    borderColor: "#3B82F6",
+    borderColor: colors.primary,
   },
   radioInner: {
     width: 10,
     height: 10,
     borderRadius: 5,
-    backgroundColor: "#3B82F6",
+    backgroundColor: colors.primary,
   },
   reasonText: {
     color: "#111827",
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   submitButton: {
-    backgroundColor: "#0A2540",
+    backgroundColor: colors.primary,
     borderRadius: 12,
     paddingVertical: 14,
     alignItems: "center",

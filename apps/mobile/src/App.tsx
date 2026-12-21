@@ -221,12 +221,15 @@ export default function App() {
       return (
         <ChatScreen
           client={services.client}
+          currentUserId={authState.user?.id}
+          onNavigateTab={navigateTab}
         />
       );
     case "notifications":
       return (
         <NotificationsScreen
           client={services.client}
+          onNavigateTab={navigateTab}
         />
       );
     case "safety":

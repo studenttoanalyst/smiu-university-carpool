@@ -61,18 +61,34 @@ export interface Schema<T> {
 
 const AcceptedResponseSchema = z.object({ accepted: z.literal(true) });
 
+function stripApiV1Suffix(url: string): string {
+  let trimmed = url.trim().replace(/\/+$/, "");
+  while (trimmed.toLowerCase().endsWith("/api/v1")) {
+    trimmed = trimmed.slice(0, -"/api/v1".length);
+  }
+  return trimmed;
+}
+
 export function resolveApiBaseUrl(explicit?: string): string {
   const fromEnv =
     typeof process !== "undefined" && process.env
       ? process.env.EXPO_PUBLIC_API_URL
       : undefined;
-  const chosen =
+  const explicitBase =
     explicit !== undefined && explicit.trim().length > 0
-      ? explicit
-      : fromEnv !== undefined && fromEnv.trim().length > 0
-        ? fromEnv
-        : DEFAULT_API_BASE_URL;
-  return chosen.trim().replace(/\/+$/, "");
+      ? stripApiV1Suffix(explicit)
+      : undefined;
+  const fromEnvBase =
+    fromEnv !== undefined && fromEnv.trim().length > 0
+      ? stripApiV1Suffix(fromEnv)
+      : undefined;
+  const base = explicitBase ?? fromEnvBase ?? DEFAULT_API_BASE_URL;
+  // Ensure /api/v1 is present exactly once at the end
+  let normalized = base;
+  while (normalized.toLowerCase().endsWith("/api/v1")) {
+    normalized = normalized.slice(0, -"/api/v1".length);
+  }
+  return normalized.replace(/\/+$/, "") + "/api/v1";
 }
 
 function fallbackCodeForStatus(status: number): string {
