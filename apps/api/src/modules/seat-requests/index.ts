@@ -5,4 +5,5 @@
 export const SEAT_REQUESTS_MODULE = "seat-requests" as const;
 
 export * from "./repository";
+export * from "./drizzle-repository";
 export * from "./service";

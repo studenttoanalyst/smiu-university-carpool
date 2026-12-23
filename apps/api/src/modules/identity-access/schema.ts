@@ -54,6 +54,7 @@ export const profile = pgTable(
       .default("not_specified"),
     department: varchar("department", { length: 120 }),
     semester: varchar("semester", { length: 40 }),
+    adultConfirmed: boolean("adult_confirmed").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

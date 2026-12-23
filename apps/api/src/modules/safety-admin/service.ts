@@ -1,17 +1,36 @@
 import {
+  AdminPlaceCreateBodySchema,
+  AdminPlaceSuggestionDecisionBodySchema,
+  AdminPlaceUpdateBodySchema,
+  AdminReportDecisionBodySchema,
+  AdminSettingsSchema,
+  AdminSettingsUpdateBodySchema,
+  AdminTripTakedownBodySchema,
   ModerationBodySchema,
   ReportBodySchema,
   VerificationDecisionBodySchema,
+  type AdminPlaceCreateBody,
+  type AdminPlaceSuggestionDecisionBody,
+  type AdminPlaceUpdateBody,
   type AdminReport,
+  type AdminReportDecisionBody,
+  type AdminReportEvidence,
+  type AdminSettings,
+  type AdminSettingsUpdateBody,
+  type AdminTripTakedownBody,
   type AdminVerificationItem,
+  type AdminWeeklyStats,
   type AuditEntry,
   type ModerationBody,
+  type Place,
+  type PlaceSuggestion,
   type ReportBody,
   type VerificationDecisionBody,
   type VerificationRequest,
 } from "@smiu/contract";
 import {
   badRequest,
+  createInMemorySettingStore,
   notFound,
   runUnitOfWork,
   systemClock,
@@ -21,6 +40,7 @@ import {
   type Clock,
   type DomainEvent,
   type EventBus,
+  type SettingStore,
   type TransactionManager,
 } from "@smiu/platform";
 import type {
@@ -38,8 +58,20 @@ import type {
 
 export type ModerationActionType = "suspend" | "ban" | "reinstate";
 
+export const REPORT_EVIDENCE_PURGE_AGE_MS = 90 * 24 * 60 * 60 * 1000;
+export const ADMIN_SETTINGS_KEY = "admin.system_settings";
+export const DEFAULT_ADMIN_SETTINGS: AdminSettings = {
+  maxActiveTripsPerUser: 5,
+  maxPendingRequestsPerUser: 5,
+  searchPrimaryRadiusKm: 1.5,
+  searchFallbackRadiusKm: 3,
+};
+
 export interface SafetyAdminIdentityPort<Tx> {
   getUserProfileInTx(tx: Tx, userId: string): Promise<UserProfileView | null>;
+  countUsersInTx?(
+    tx: Tx,
+  ): Promise<{ totalUsers: number; verifiedUsers: number }>;
   listPendingVerificationRequestsInTx(
     tx: Tx,
   ): Promise<
@@ -74,10 +106,41 @@ export interface SafetyAdminChatPort<Tx> {
   ): Promise<Record<string, unknown> | null>;
 }
 
+export interface SafetyAdminTripsPort<Tx> {
+  takedownTripInTx(tx: Tx, tripId: string): Promise<{ id: string }>;
+  countStatsInTx?(
+    tx: Tx,
+    since: Date,
+  ): Promise<{ activeTrips: number; tripsCreatedSince: number }>;
+}
+
+export interface SafetyAdminSeatRequestsPort<Tx> {
+  countStatsInTx?(
+    tx: Tx,
+    since: Date,
+  ): Promise<{ pendingSeatRequests: number; acceptedSeatRequestsSince: number }>;
+}
+
+export interface SafetyAdminPlacesPort {
+  listAllPlaces(): Place[];
+  createPlace(input: AdminPlaceCreateBody): Promise<Place>;
+  updatePlace(id: string, input: AdminPlaceUpdateBody): Promise<Place>;
+  deletePlace(id: string): Promise<void>;
+  listSuggestions(status?: "pending" | "approved" | "rejected"): Promise<PlaceSuggestion[]>;
+  decideSuggestion(
+    id: string,
+    input: AdminPlaceSuggestionDecisionBody,
+  ): Promise<{ suggestion: PlaceSuggestion; place?: Place }>;
+}
+
 export interface SafetyAdminServiceDeps<Tx> {
   repo: SafetyAdminRepository<Tx>;
   identity: SafetyAdminIdentityPort<Tx>;
   chat?: SafetyAdminChatPort<Tx>;
+  trips?: SafetyAdminTripsPort<Tx>;
+  seatRequests?: SafetyAdminSeatRequestsPort<Tx>;
+  places?: SafetyAdminPlacesPort;
+  settings?: SettingStore<Tx>;
   fileStore: FileStore;
   audit: AuditLog<Tx>;
   transactionManager: TransactionManager<Tx>;
@@ -167,6 +230,7 @@ export class SafetyAdminService<Tx = unknown> {
   private readonly identity: SafetyAdminIdentityPort<Tx>;
   private readonly fileStore: FileStore;
   private readonly audit: AuditLog<Tx>;
+  private readonly settings: SettingStore<Tx>;
   private readonly clock: Clock;
 
   constructor(deps: SafetyAdminServiceDeps<Tx>) {
@@ -175,6 +239,7 @@ export class SafetyAdminService<Tx = unknown> {
     this.identity = deps.identity;
     this.fileStore = deps.fileStore;
     this.audit = deps.audit;
+    this.settings = deps.settings ?? (createInMemorySettingStore() as SettingStore<Tx>);
     this.clock = deps.clock ?? systemClock;
   }
 
@@ -371,5 +436,276 @@ export class SafetyAdminService<Tx = unknown> {
     return runUnitOfWork(this.deps, (uow) =>
       this.repo.listModerationActions(uow.tx, targetUserId),
     );
+  }
+
+  async listReportEvidence(
+    adminId: string,
+    reportId: string,
+  ): Promise<AdminReportEvidence[]> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const report = await this.repo.findReportById(tx, reportId);
+      if (!report) throw notFound("Report not found.");
+      const evidence = await this.repo.listReportEvidence(tx, reportId);
+      await this.audit.append(tx, {
+        actorId: adminId,
+        action: "report.evidence.view",
+        targetType: "report",
+        targetId: reportId,
+      });
+      return evidence.map((ev) => ({
+        id: ev.id,
+        reportId: ev.reportId,
+        kind: ev.kind,
+        snapshot: ev.snapshot,
+        createdAt: ev.createdAt.toISOString(),
+      }));
+    });
+  }
+
+  async decideReport(
+    adminId: string,
+    reportId: string,
+    input: AdminReportDecisionBody,
+  ): Promise<AdminReport> {
+    const parsed = AdminReportDecisionBodySchema.parse(input);
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const now = this.clock.now();
+      const updated = await this.repo.updateReportStatus(
+        tx,
+        reportId,
+        parsed.status,
+        {
+          updatedAt: now,
+          ...(parsed.status === "closed" ? { closedAt: now } : {}),
+        },
+      );
+      if (!updated) throw notFound("Report not found.");
+      await this.audit.append(tx, {
+        actorId: adminId,
+        action: `report.${parsed.status}`,
+        targetType: "report",
+        targetId: reportId,
+      });
+      return toAdminReport(updated);
+    });
+  }
+
+  async takedownTrip(
+    adminId: string,
+    tripId: string,
+    input: AdminTripTakedownBody = {},
+  ): Promise<{ id: string; status: "removed" }> {
+    const parsed = AdminTripTakedownBodySchema.parse(input);
+    if (!this.deps.trips) throw badRequest("Trips service not configured.");
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const removed = await this.deps.trips!.takedownTripInTx(tx, tripId);
+      uow.publish({ type: "TripRemoved", payload: { tripId: removed.id } });
+      await this.audit.append(tx, {
+        actorId: adminId,
+        action: "trip.takedown",
+        targetType: "trip",
+        targetId: removed.id,
+        ...(parsed.reason ? { metadata: { reason: parsed.reason } } : {}),
+      });
+      return { id: removed.id, status: "removed" };
+    });
+  }
+
+  async getSettings(adminId: string): Promise<AdminSettings> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const stored = await this.settings.read<Partial<AdminSettings>>(
+        uow.tx,
+        ADMIN_SETTINGS_KEY,
+      );
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "settings.read",
+        targetType: "setting",
+      });
+      return AdminSettingsSchema.parse({
+        ...DEFAULT_ADMIN_SETTINGS,
+        ...(stored ?? {}),
+      });
+    });
+  }
+
+  async updateSettings(
+    adminId: string,
+    input: AdminSettingsUpdateBody,
+  ): Promise<AdminSettings> {
+    const parsed = AdminSettingsUpdateBodySchema.parse(input);
+    return runUnitOfWork(this.deps, async (uow) => {
+      const current = await this.settings.read<Partial<AdminSettings>>(
+        uow.tx,
+        ADMIN_SETTINGS_KEY,
+      );
+      const next = AdminSettingsSchema.parse({
+        ...DEFAULT_ADMIN_SETTINGS,
+        ...(current ?? {}),
+        ...parsed,
+      });
+      await this.settings.write(uow.tx, ADMIN_SETTINGS_KEY, next);
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "settings.update",
+        targetType: "setting",
+        metadata: next,
+      });
+      return next;
+    });
+  }
+
+  async getWeeklyStats(adminId: string): Promise<AdminWeeklyStats> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const now = this.clock.now();
+      const since = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+      const [
+        userCounts,
+        tripStats,
+        seatStats,
+        pendingVerifications,
+        openReports,
+        pendingSuggestions,
+      ] = await Promise.all([
+        this.identity.countUsersInTx?.(tx) ?? { totalUsers: 0, verifiedUsers: 0 },
+        this.deps.trips?.countStatsInTx?.(tx, since) ?? {
+          activeTrips: 0,
+          tripsCreatedSince: 0,
+        },
+        this.deps.seatRequests?.countStatsInTx?.(tx, since) ?? {
+          pendingSeatRequests: 0,
+          acceptedSeatRequestsSince: 0,
+        },
+        this.identity.listPendingVerificationRequestsInTx(tx),
+        this.repo.listReports(tx, "open"),
+        this.deps.places?.listSuggestions("pending") ?? [],
+      ]);
+
+      await this.audit.append(tx, {
+        actorId: adminId,
+        action: "stats.weekly.view",
+        targetType: "stats",
+      });
+
+      return {
+        windowDays: 7,
+        totalUsers: userCounts.totalUsers,
+        verifiedUsers: userCounts.verifiedUsers,
+        activeTrips: tripStats.activeTrips,
+        tripsCreatedThisWeek: tripStats.tripsCreatedSince,
+        pendingSeatRequests: seatStats.pendingSeatRequests,
+        acceptedSeatRequestsThisWeek: seatStats.acceptedSeatRequestsSince,
+        pendingVerifications: pendingVerifications.length,
+        openReports: openReports.length,
+        pendingPlaceSuggestions: pendingSuggestions.length,
+      };
+    });
+  }
+
+  async listPlacesAdmin(adminId: string): Promise<Place[]> {
+    if (!this.deps.places) throw badRequest("Places service not configured.");
+    return runUnitOfWork(this.deps, async (uow) => {
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "places.list",
+        targetType: "place",
+      });
+      return this.deps.places!.listAllPlaces();
+    });
+  }
+
+  async createPlaceAdmin(
+    adminId: string,
+    input: AdminPlaceCreateBody,
+  ): Promise<Place> {
+    if (!this.deps.places) throw badRequest("Places service not configured.");
+    const created = await this.deps.places.createPlace(input);
+    await runUnitOfWork(this.deps, async (uow) => {
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "places.create",
+        targetType: "place",
+        targetId: created.id,
+        metadata: { name: created.name },
+      });
+    });
+    return created;
+  }
+
+  async updatePlaceAdmin(
+    adminId: string,
+    placeId: string,
+    input: AdminPlaceUpdateBody,
+  ): Promise<Place> {
+    if (!this.deps.places) throw badRequest("Places service not configured.");
+    const updated = await this.deps.places.updatePlace(placeId, input);
+    await runUnitOfWork(this.deps, async (uow) => {
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "places.update",
+        targetType: "place",
+        targetId: updated.id,
+        metadata: { name: updated.name },
+      });
+    });
+    return updated;
+  }
+
+  async deletePlaceAdmin(adminId: string, placeId: string): Promise<void> {
+    if (!this.deps.places) throw badRequest("Places service not configured.");
+    await this.deps.places.deletePlace(placeId);
+    await runUnitOfWork(this.deps, async (uow) => {
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "places.delete",
+        targetType: "place",
+        targetId: placeId,
+      });
+    });
+  }
+
+  async listPlaceSuggestionsAdmin(adminId: string): Promise<PlaceSuggestion[]> {
+    if (!this.deps.places) throw badRequest("Places service not configured.");
+    const items = await this.deps.places.listSuggestions();
+    await runUnitOfWork(this.deps, async (uow) => {
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: "places.suggestions.list",
+        targetType: "place_suggestion",
+      });
+    });
+    return items;
+  }
+
+  async decidePlaceSuggestionAdmin(
+    adminId: string,
+    suggestionId: string,
+    input: AdminPlaceSuggestionDecisionBody,
+  ): Promise<{ suggestion: PlaceSuggestion; place?: Place }> {
+    if (!this.deps.places) throw badRequest("Places service not configured.");
+    const outcome = await this.deps.places.decideSuggestion(suggestionId, input);
+    await runUnitOfWork(this.deps, async (uow) => {
+      await this.audit.append(uow.tx, {
+        actorId: adminId,
+        action: `places.suggestions.${outcome.suggestion.status}`,
+        targetType: "place_suggestion",
+        targetId: suggestionId,
+      });
+    });
+    return outcome;
+  }
+
+  /** Scheduled cleanup: purge closed report evidence older than 90 days (ADR-14). */
+  async purgeExpiredReportEvidence(
+    now: Date = this.clock.now(),
+  ): Promise<number> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const cutoff = new Date(now.getTime() - REPORT_EVIDENCE_PURGE_AGE_MS);
+      return this.repo.purgeClosedReportEvidenceBefore(uow.tx, cutoff);
+    });
   }
 }

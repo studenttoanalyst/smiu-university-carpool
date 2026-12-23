@@ -13,7 +13,7 @@ export type SeatRequestStatus = z.infer<typeof SeatRequestStatusSchema>;
 
 export const SeatRequestBodySchema = z.object({
   tripId: z.uuid(),
-  note: z.string().max(300).optional(),
+  note: z.string().max(140).optional(),
 });
 export type SeatRequestBody = z.infer<typeof SeatRequestBodySchema>;
 

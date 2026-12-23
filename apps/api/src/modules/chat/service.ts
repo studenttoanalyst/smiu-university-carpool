@@ -338,7 +338,11 @@ export function registerChatEventListeners<Tx>(
     }),
   );
 
-  for (const type of ["AccountSuspended", "AccountBanned"] as const) {
+  for (const type of [
+    "AccountSuspended",
+    "AccountBanned",
+    "AccountDeleted",
+  ] as const) {
     unsubscribers.push(
       eventBus.subscribe(type, async (event, context) => {
         const userId = event.payload.userId;

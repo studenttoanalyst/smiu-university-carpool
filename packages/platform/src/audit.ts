@@ -138,13 +138,15 @@ export function createInMemoryAuditLog(): AuditLog<unknown> & {
   };
 }
 
-/** Drizzle-backed audit log combining append and list. */
-export function createDrizzleAuditLog(
+/** Drizzle-backed audit log combining append and list inside the active transaction. */
+export function createDrizzleAuditLog<Tx = unknown>(
   db: AuditInserter & AuditReader,
   clock: Clock = systemClock,
-): AuditLog<unknown> {
+): AuditLog<Tx> {
   return {
-    append: (_tx, input) => appendAudit(db, input, clock),
-    list: (_tx, options) => listAuditEntries(db, options),
+    append: (tx, input) =>
+      appendAudit((tx as unknown as AuditInserter | undefined) ?? db, input, clock),
+    list: (tx, options) =>
+      listAuditEntries((tx as unknown as AuditReader | undefined) ?? db, options),
   };
 }

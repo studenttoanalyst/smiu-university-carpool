@@ -5,4 +5,5 @@
 export const NOTIFICATIONS_MODULE = "notifications" as const;
 
 export * from "./repository";
+export * from "./drizzle-repository";
 export * from "./service";

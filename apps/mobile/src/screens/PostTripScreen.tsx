@@ -11,6 +11,7 @@ import type { ApiClientContract } from "../api/client";
 import { PlacesStore } from "../state/places";
 import type { TripFormStore } from "../state/trips";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import { PlacePickerModal } from "../components/PlacePickerModal";
 import {
@@ -52,12 +53,14 @@ export function PostTripScreen({
   client,
   formStore,
   editTripId,
+  userVerified = false,
   onBack,
   onSaved,
 }: {
   client: ApiClientContract;
   formStore: TripFormStore;
   editTripId?: string | null;
+  userVerified?: boolean;
   onBack: () => void;
   onSaved: (trip: TripSummary) => void;
 }) {
@@ -78,6 +81,12 @@ export function PostTripScreen({
       formStore.resetForCreate();
     }
   }, [editTripId, formStore]);
+
+  useEffect(() => {
+    if (!userVerified && state.womenOnly) {
+      formStore.setWomenOnly(false);
+    }
+  }, [userVerified, state.womenOnly, formStore]);
 
   const stopIds = state.stopPlaceIds;
   const originId = stopIds[0];
@@ -203,7 +212,7 @@ export function PostTripScreen({
             style={styles.placeField}
             onPress={() => setPickerTarget("origin")}
           >
-            <Text style={styles.placeIconHollow}>○</Text>
+            <Icon name="pickupPin" size={20} color={colors.primary} style={styles.placeIconImg} />
             <Text
               style={[
                 styles.placeText,
@@ -223,7 +232,7 @@ export function PostTripScreen({
               style={styles.placeFieldInner}
               onPress={() => setPickerTarget("along")}
             >
-              <Text style={styles.placeIconAccent}>✧</Text>
+              <Icon name="routePath" size={20} color={colors.text} style={styles.placeIconImg} />
               <Text
                 style={[
                   styles.placeText,
@@ -240,8 +249,9 @@ export function PostTripScreen({
                   formStore.setAlongPlace(null);
                 }}
                 accessibilityLabel="Clear along-the-way stop"
+                style={styles.clearBtn}
               >
-                <Text style={styles.clearText}>✕</Text>
+                <Icon name="close" size={18} color={colors.textSoft} />
               </Pressable>
             ) : null}
           </View>
@@ -251,7 +261,7 @@ export function PostTripScreen({
             style={styles.placeField}
             onPress={() => setPickerTarget("destination")}
           >
-            <Text style={styles.placeIconTeal}>◉</Text>
+            <Icon name="campusArchPin" size={20} color={colors.teal} style={styles.placeIconImg} />
             <Text
               style={[
                 styles.placeText,
@@ -390,27 +400,31 @@ export function PostTripScreen({
             })}
           </View>
 
-          <Text style={[styles.cardLabel, styles.fieldSpacing]}>
-            Women-only trip
-          </Text>
-          <Pressable
-            style={styles.toggleRow}
-            onPress={() => formStore.setWomenOnly(!state.womenOnly)}
-          >
-            <View
-              style={[
-                styles.checkbox,
-                state.womenOnly && styles.checkboxChecked,
-              ]}
-            >
-              {state.womenOnly ? (
-                <Text style={styles.checkboxMark}>✓</Text>
-              ) : null}
-            </View>
-            <Text style={styles.toggleText}>
-              Only verified female students can see and book this trip.
-            </Text>
-          </Pressable>
+          {userVerified ? (
+            <>
+              <Text style={[styles.cardLabel, styles.fieldSpacing]}>
+                Women-only trip
+              </Text>
+              <Pressable
+                style={styles.toggleRow}
+                onPress={() => formStore.setWomenOnly(!state.womenOnly)}
+              >
+                <View
+                  style={[
+                    styles.checkbox,
+                    state.womenOnly && styles.checkboxChecked,
+                  ]}
+                >
+                  {state.womenOnly ? (
+                    <Icon name="check" size={15} color={colors.white} />
+                  ) : null}
+                </View>
+                <Text style={styles.toggleText}>
+                  Only verified female students can see and book this trip.
+                </Text>
+              </Pressable>
+            </>
+          ) : null}
         </Card>
       ) : null}
 
@@ -445,12 +459,15 @@ export function PostTripScreen({
             <ReviewRow
               label="Vehicle"
               value={state.vehicleType === "car" ? "Car" : "Bike"}
+              last={!userVerified}
             />
-            <ReviewRow
-              label="Women-only"
-              value={state.womenOnly ? "Yes" : "No"}
-              last
-            />
+            {userVerified ? (
+              <ReviewRow
+                label="Women-only"
+                value={state.womenOnly ? "Yes" : "No"}
+                last
+              />
+            ) : null}
           </Card>
 
           <FieldLabel>Notes (optional)</FieldLabel>
@@ -536,7 +553,7 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 5,
     borderRadius: 3,
-    backgroundColor: "#E2E8F0",
+    backgroundColor: colors.border,
   },
   progressSegmentActive: {
     backgroundColor: colors.primary,
@@ -578,6 +595,15 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     minHeight: 56,
+  },
+  placeIconImg: {
+    marginRight: spacing.md,
+  },
+  clearBtn: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
   },
   placeIconHollow: {
     color: colors.primary,

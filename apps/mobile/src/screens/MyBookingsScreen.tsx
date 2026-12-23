@@ -8,14 +8,17 @@ import {
   View,
 } from "react-native";
 import type { SeatRequestStatus } from "@smiu/contract";
+import { illustrations } from "../assets";
 import type { BookingItem, BookingsStore, BookingsTab } from "../state/bookings";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import { BottomTabs, type MobileTab } from "../components/BottomTabs";
 import {
   BellButton,
   Card,
   DangerLinkButton,
+  EmptyState,
   ErrorText,
   PrimaryButton,
   Screen,
@@ -68,14 +71,9 @@ function FlowStep({
           done ? styles.flowCircleDone : styles.flowCircleIdle,
         ]}
       >
-        <Text
-          style={[
-            styles.flowCheck,
-            done ? styles.flowCheckDone : styles.flowCheckIdle,
-          ]}
-        >
-          {done ? "✓" : "○"}
-        </Text>
+        {done ? (
+          <Icon name="check" size={11} color={colors.teal} />
+        ) : null}
       </View>
       <Text
         style={[
@@ -197,7 +195,7 @@ function BookingCard({
               style={styles.actionButton}
             />
             <PrimaryButton
-              title="▤ Open Chat"
+              title="Open Chat"
               onPress={onOpenChat}
               disabled={busy}
               style={styles.actionButton}
@@ -312,11 +310,13 @@ export function MyBookingsScreen({
   onNavigateTab,
   onOpenTrip,
   onOpenChat,
+  onOpenNotifications,
 }: {
   bookingsStore: BookingsStore;
   onNavigateTab: (tab: MobileTab) => void;
   onOpenTrip: (tripId: string) => void;
   onOpenChat?: () => void;
+  onOpenNotifications?: () => void;
 }) {
   const state = useStore(bookingsStore);
 
@@ -364,12 +364,12 @@ export function MyBookingsScreen({
 
   return (
     <Screen
-      footer={<BottomTabs active="myTrips" onNavigate={onNavigateTab} />}
+      footer={<BottomTabs active="profile" onNavigate={onNavigateTab} />}
       footerStyle={styles.tabsFooter}
     >
       <View style={styles.headerRow}>
         <Text style={styles.title}>My Bookings</Text>
-        <BellButton />
+        <BellButton onPress={onOpenNotifications} />
       </View>
 
       <View style={styles.segmented}>
@@ -424,16 +424,15 @@ export function MyBookingsScreen({
       ) : null}
 
       {!state.loading && visibleBookings.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyTitle}>
-            No {state.tab} bookings yet
-          </Text>
-          <Text style={styles.emptyText}>
-            {state.tab === "past"
+        <EmptyState
+          illustration={illustrations.noRequests}
+          title={`No ${state.tab} bookings yet`}
+          message={
+            state.tab === "past"
               ? "Your past seat requests will appear here."
-              : "Request a seat from a trip to see it here."}
-          </Text>
-        </View>
+              : "Request a seat from a trip to see it here."
+          }
+        />
       ) : null}
 
       {visibleBookings.map((item) => (
@@ -472,9 +471,9 @@ const styles = StyleSheet.create({
   },
   segmented: {
     flexDirection: "row",
-    backgroundColor: "#EDF3FC",
+    backgroundColor: colors.chipInactive,
     borderWidth: 1,
-    borderColor: colors.tintBorder,
+    borderColor: colors.border,
     borderRadius: 18,
     padding: 4,
     marginBottom: spacing.md,
@@ -590,7 +589,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flexWrap: "wrap",
     gap: spacing.sm,
-    backgroundColor: "#F1F6FE",
+    backgroundColor: colors.tint,
     borderWidth: 1,
     borderColor: colors.tintBorder,
     borderRadius: 14,
@@ -665,7 +664,7 @@ const styles = StyleSheet.create({
   withdrawButton: {
     flex: 1,
     minHeight: 52,
-    borderColor: "#FCA5A5",
+    borderColor: colors.dangerBorder,
   },
   withdrawLinkRow: {
     alignItems: "center",

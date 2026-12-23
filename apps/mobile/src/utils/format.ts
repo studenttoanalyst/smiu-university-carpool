@@ -1,4 +1,4 @@
-import type { Gender, TripSummary } from "@smiu/contract";
+import type { Gender, TripSummary, VerificationStatus } from "@smiu/contract";
 
 const DAY_NAMES = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const MONTH_NAMES = [
@@ -80,9 +80,14 @@ export function formatDepartmentSemester(
   return parts.length > 0 ? parts.join(" · ") : "No student details yet";
 }
 
-export function formatEligibility(gender: Gender | undefined): string {
+export function formatEligibility(
+  gender: Gender | undefined,
+  verificationStatus?: VerificationStatus,
+): string {
   if (gender === "female") {
-    return "Female · Women-only & general trips";
+    return verificationStatus === "verified"
+      ? "Female · Women-only & general trips"
+      : "Female · General trips (verify ID for women-only)";
   }
   if (gender === "male") {
     return "Male · General trips";

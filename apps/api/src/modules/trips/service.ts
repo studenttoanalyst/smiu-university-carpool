@@ -12,6 +12,7 @@ import {
 import {
   badRequest,
   conflict,
+  forbidden,
   notFound,
   runUnitOfWork,
   systemClock,
@@ -34,8 +35,12 @@ import {
   type RoutePoint,
 } from "../places";
 import {
+  MAX_ACTIVE_TRIPS_PER_USER,
+  STALE_TRIP_INACTIVITY_MS,
+  TRIP_SEARCH_FALLBACK_RADIUS_KM,
   TRIP_SEARCH_PAGE_SIZE,
   TRIP_SEARCH_RADIUS_KM,
+  TRIP_SEGMENT_BOX_PADDING_KM,
   type SeatRequestTripView,
   type TripRecord,
   type TripSegmentRecord,
@@ -94,7 +99,7 @@ function buildSegments(
   for (let i = 0; i < stops.length - 1; i += 1) {
     const from = stops[i]!;
     const to = stops[i + 1]!;
-    const box = boundingBoxForSegment(from, to, TRIP_SEARCH_RADIUS_KM);
+    const box = boundingBoxForSegment(from, to, TRIP_SEGMENT_BOX_PADDING_KM);
     segments.push({
       legIndex: i,
       fromPlaceId: from.id,
@@ -174,6 +179,15 @@ export class TripsService<Tx = unknown> {
       const driver = await this.identity.getUserProfileInTx(tx, driverId);
       if (!driver || driver.accountStatus !== "active") {
         throw notFound("User not found.");
+      }
+      if (parsed.womenOnly === true && driver.verificationStatus !== "verified") {
+        throw forbidden("Only verified students can post women-only trips.");
+      }
+      const activeCount = await this.repo.countActiveTripsByDriver(tx, driverId);
+      if (activeCount >= MAX_ACTIVE_TRIPS_PER_USER) {
+        throw conflict(
+          `You can have at most ${MAX_ACTIVE_TRIPS_PER_USER} active trips.`,
+        );
       }
       const now = this.clock.now();
       const trip = await this.repo.insertTrip(tx, {
@@ -292,8 +306,8 @@ export class TripsService<Tx = unknown> {
       }
 
       const radiusList =
-        fromPlace && toPlace
-          ? [TRIP_SEARCH_RADIUS_KM, 5, 10]
+        fromPlace || toPlace
+          ? [TRIP_SEARCH_RADIUS_KM, TRIP_SEARCH_FALLBACK_RADIUS_KM]
           : [TRIP_SEARCH_RADIUS_KM];
 
       for (const radiusKm of radiusList) {
@@ -370,7 +384,7 @@ export class TripsService<Tx = unknown> {
 
     if (fromPlace && toPlace) {
       // Bounding-box pre-filter using padded segment boxes (ADR-12).
-      const extraPad = Math.max(0, radiusKm - TRIP_SEARCH_RADIUS_KM);
+      const extraPad = Math.max(0, radiusKm - TRIP_SEGMENT_BOX_PADDING_KM);
       const fromInBox = detail.segments.some((segment) =>
         pointInBoundingBox(
           fromPlace,
@@ -447,6 +461,14 @@ export class TripsService<Tx = unknown> {
       ) {
         throw conflict("Seats offered cannot be less than seats taken.");
       }
+      if (parsed.status === "active" && trip.status !== "active") {
+        const activeCount = await this.repo.countActiveTripsByDriver(tx, driverId);
+        if (activeCount >= MAX_ACTIVE_TRIPS_PER_USER) {
+          throw conflict(
+            `You can have at most ${MAX_ACTIVE_TRIPS_PER_USER} active trips.`,
+          );
+        }
+      }
 
       let stopPlaces: Place[] | null = null;
       if (parsed.stopPlaceIds !== undefined) {
@@ -454,6 +476,12 @@ export class TripsService<Tx = unknown> {
       }
 
       const now = this.clock.now();
+      if (parsed.womenOnly === true) {
+        const driver = await this.identity.getUserProfileInTx(tx, driverId);
+        if (!driver || driver.verificationStatus !== "verified") {
+          throw forbidden("Only verified students can post women-only trips.");
+        }
+      }
       const nextStatus = parsed.status ?? trip.status;
       const updated = await this.repo.updateTrip(tx, trip.id, {
         ...(parsed.departureTime !== undefined
@@ -605,6 +633,56 @@ export class TripsService<Tx = unknown> {
       driverAccountStatus: profile?.accountStatus ?? "active",
     };
   }
+
+  /** Admin takedown: remove any trip and notify SeatRequests in one transaction. */
+  async takedownTripInTx(tx: Tx, tripId: string): Promise<TripRecord> {
+    const trip = await this.repo.findTripById(tx, tripId);
+    if (!trip || trip.status === "removed") {
+      throw notFound("Trip not found.");
+    }
+    const updated = await this.repo.updateTrip(tx, trip.id, {
+      status: "removed",
+      updatedAt: this.clock.now(),
+    });
+    if (!updated) throw notFound("Trip not found.");
+    return updated;
+  }
+
+  /** Scheduled cleanup: auto-pause trips untouched for 30 days (ADR-14). */
+  async autoPauseStaleTrips(now: Date = this.clock.now()): Promise<number> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const cutoff = new Date(now.getTime() - STALE_TRIP_INACTIVITY_MS);
+      const stale = await this.repo.listStaleActiveTrips(tx, cutoff);
+      let paused = 0;
+      for (const item of stale) {
+        const updated = await this.repo.updateTrip(tx, item.id, {
+          status: "paused",
+          updatedAt: now,
+        });
+        if (updated) {
+          paused += 1;
+          uow.publish({ type: "TripPaused", payload: { tripId: item.id } });
+        }
+      }
+      return paused;
+    });
+  }
+
+  async listAllTripsInTx(tx: Tx): Promise<TripRecord[]> {
+    return this.repo.listAllTrips(tx);
+  }
+
+  async countStatsInTx(
+    tx: Tx,
+    since: Date,
+  ): Promise<{ activeTrips: number; tripsCreatedSince: number }> {
+    const [active, created] = await Promise.all([
+      this.repo.listActiveTrips(tx),
+      this.repo.countTripsCreatedSince(tx, since),
+    ]);
+    return { activeTrips: active.length, tripsCreatedSince: created };
+  }
 }
 
 export function registerTripsModerationListeners<Tx>(
@@ -628,20 +706,22 @@ export function registerTripsModerationListeners<Tx>(
     }),
   );
 
-  unsubscribers.push(
-    eventBus.subscribe("AccountBanned", async (event, context) => {
-      const userId = event.payload.userId;
-      if (!userId) return;
-      const tripIds = await service.setTripsStatusByDriverInTx(
-        context.tx as Tx,
-        userId,
-        "remove",
-      );
-      for (const tripId of tripIds) {
-        context.publish({ type: "TripRemoved", payload: { tripId } });
-      }
-    }),
-  );
+  for (const type of ["AccountBanned", "AccountDeleted"] as const) {
+    unsubscribers.push(
+      eventBus.subscribe(type, async (event, context) => {
+        const userId = event.payload.userId;
+        if (!userId) return;
+        const tripIds = await service.setTripsStatusByDriverInTx(
+          context.tx as Tx,
+          userId,
+          "remove",
+        );
+        for (const tripId of tripIds) {
+          context.publish({ type: "TripRemoved", payload: { tripId } });
+        }
+      }),
+    );
+  }
 
   return () => {
     for (const unsubscribe of unsubscribers) unsubscribe();

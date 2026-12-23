@@ -1,4 +1,9 @@
-import { Inject, Module, type OnModuleInit } from "@nestjs/common";
+import {
+  Inject,
+  Module,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from "@nestjs/common";
 import { API_SERVICES, createApiServices, type ApiServices } from "./app-services";
 import { AdminController } from "./http/admin.controller";
 import { AuthController } from "./http/auth.controller";
@@ -35,16 +40,16 @@ import { registerTripsModerationListeners } from "./modules/trips";
   providers: [
     {
       provide: API_SERVICES,
-      useFactory: createApiServices,
+      useFactory: () => createApiServices(),
     },
     AuthGuard,
     AdminGuard,
   ],
 })
-export class AppModule implements OnModuleInit {
+export class AppModule implements OnModuleInit, OnModuleDestroy {
   constructor(@Inject(API_SERVICES) private readonly services: ApiServices) {}
 
-  onModuleInit(): void {
+  async onModuleInit(): Promise<void> {
     registerSeatRequestEventListeners(
       this.services.eventBus,
       this.services.seatRequests,
@@ -65,5 +70,12 @@ export class AppModule implements OnModuleInit {
       this.services.eventBus,
       this.services.trips,
     );
+    await this.services.places.initialize();
+    this.services.scheduler.start();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    this.services.scheduler.stop();
+    await this.services.close?.();
   }
 }

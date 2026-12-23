@@ -21,7 +21,10 @@ import type {
 } from "../identity-access";
 import type { SeatRequestTripView } from "../trips";
 import type { SeatRequestRecord, SeatRequestRepository } from "./repository";
-import { SEAT_REQUEST_EXPIRY_MS } from "./repository";
+import {
+  MAX_PENDING_SEAT_REQUESTS_PER_USER,
+  SEAT_REQUEST_EXPIRY_MS,
+} from "./repository";
 
 export interface SeatRequestsTripsPort<Tx> {
   getTripForSeatRequestInTx(
@@ -30,6 +33,7 @@ export interface SeatRequestsTripsPort<Tx> {
   ): Promise<SeatRequestTripView | null>;
   reserveSeatInTx(tx: Tx, tripId: string): Promise<boolean>;
   releaseSeatInTx(tx: Tx, tripId: string): Promise<boolean>;
+  listAllTripsInTx?(tx: Tx): Promise<Array<{ id: string; status: string; seatsTaken: number }>>;
 }
 
 export interface SeatRequestsIdentityPort<Tx> {
@@ -99,6 +103,13 @@ export class SeatRequestsService<Tx = unknown> {
       if (open) {
         if (open.status === "pending") return open;
         throw conflict("A seat request for this trip is already accepted.");
+      }
+
+      const pendingCount = await this.repo.countPendingByRider(tx, riderId);
+      if (pendingCount >= MAX_PENDING_SEAT_REQUESTS_PER_USER) {
+        throw conflict(
+          `You can have at most ${MAX_PENDING_SEAT_REQUESTS_PER_USER} pending seat requests.`,
+        );
       }
 
       const now = this.clock.now();
@@ -375,6 +386,54 @@ export class SeatRequestsService<Tx = unknown> {
       { decidedAt: now, updatedAt: now },
     );
   }
+
+  /**
+   * Scheduled integrity check (ADR-14): detect mismatches between
+   * trip.seatsTaken and accepted seat_request count without silently mutating.
+   */
+  async checkSeatDrift(): Promise<
+    Array<{ tripId: string; seatsTaken: number; acceptedCount: number }>
+  > {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const trips = (await this.trips.listAllTripsInTx?.(tx)) ?? [];
+      const acceptedByTrip = await this.repo.countAcceptedByTrip(tx);
+      const mismatches: Array<{
+        tripId: string;
+        seatsTaken: number;
+        acceptedCount: number;
+      }> = [];
+      for (const t of trips) {
+        if (t.status === "removed") continue;
+        const acceptedCount = acceptedByTrip.get(t.id) ?? 0;
+        if (t.seatsTaken !== acceptedCount) {
+          mismatches.push({
+            tripId: t.id,
+            seatsTaken: t.seatsTaken,
+            acceptedCount,
+          });
+        }
+      }
+      if (mismatches.length > 0) {
+        console.warn("[seat-drift] mismatches detected:", mismatches);
+      }
+      return mismatches;
+    });
+  }
+
+  async countStatsInTx(
+    tx: Tx,
+    since: Date,
+  ): Promise<{ pendingSeatRequests: number; acceptedSeatRequestsSince: number }> {
+    const [pendingList, acceptedSince] = await Promise.all([
+      this.repo.listByStatus(tx, "pending"),
+      this.repo.countCreatedSince(tx, since, "accepted"),
+    ]);
+    return {
+      pendingSeatRequests: pendingList.length,
+      acceptedSeatRequestsSince: acceptedSince,
+    };
+  }
 }
 
 export function registerSeatRequestEventListeners<Tx>(
@@ -393,7 +452,11 @@ export function registerSeatRequestModerationListeners<Tx>(
   service: SeatRequestsService<Tx>,
 ): () => void {
   const unsubscribers: Array<() => void> = [];
-  for (const type of ["AccountSuspended", "AccountBanned"] as const) {
+  for (const type of [
+    "AccountSuspended",
+    "AccountBanned",
+    "AccountDeleted",
+  ] as const) {
     unsubscribers.push(
       eventBus.subscribe(type, async (event, context) => {
         const userId = event.payload.userId;

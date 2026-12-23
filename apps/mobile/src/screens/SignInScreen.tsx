@@ -3,6 +3,7 @@ import { StyleSheet, Text, TextInput, View } from "react-native";
 import type { AuthStore } from "../state/auth";
 import { colors, radius, spacing } from "../theme";
 import { useStore } from "../components/useStore";
+import { Wordmark } from "../components/Wordmark";
 import {
   Card,
   ErrorText,
@@ -39,22 +40,20 @@ export function SignInScreen({
 
   return (
     <Screen contentStyle={styles.content}>
-      <View style={styles.logoBox}>
-        <View style={styles.logoLine} />
-        <View style={styles.logoDotOutline} />
-        <View style={styles.logoDotFilled} />
+      <View style={styles.brandBlock}>
+        <Wordmark variant="enLight" width={250} />
+        <Text style={styles.brandTag}>SMIU KARACHI</Text>
       </View>
 
-      <Text style={styles.title}>SMIU Carpool</Text>
+      <Text style={styles.title}>Sign in</Text>
       <Text style={styles.subtitle}>
-        Verified student-only campus rides across Karachi.{"\n"}
-        Sign in to continue safely.
+        Verified student-only campus rides for SMIU.{"\n"}
+        Use your personal email to continue safely.
       </Text>
 
       <Card style={styles.card}>
         <FieldLabel>Personal email</FieldLabel>
         <View style={styles.inputRow}>
-          <Text style={styles.inputIcon}>✉</Text>
           <TextInput
             style={styles.input}
             placeholder="name@gmail.com"
@@ -79,7 +78,7 @@ export function SignInScreen({
         </HelperText>
         <ErrorText message={localError ?? state.error} />
         <PrimaryButton
-          title="Send Code"
+          title="Send code"
           onPress={() => {
             void sendCode();
           }}
@@ -98,62 +97,39 @@ export function SignInScreen({
 const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
-    paddingTop: 118,
+    paddingTop: 56,
   },
-  logoBox: {
-    width: 72,
-    height: 72,
-    borderRadius: 20,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-    marginBottom: spacing.xxl,
+  brandBlock: {
+    alignItems: "flex-start",
+    marginBottom: spacing.xl,
+    gap: spacing.sm,
   },
-  logoLine: {
-    position: "absolute",
-    left: 21,
-    top: 35,
-    width: 30,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: colors.teal,
-    transform: [{ rotate: "-45deg" }],
+  urduRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
   },
-  logoDotOutline: {
-    position: "absolute",
-    left: 17,
-    bottom: 17,
-    width: 13,
-    height: 13,
-    borderRadius: 7,
-    borderWidth: 3,
-    borderColor: colors.primary,
-    backgroundColor: colors.surface,
-  },
-  logoDotFilled: {
-    position: "absolute",
-    right: 17,
-    top: 17,
-    width: 13,
-    height: 13,
-    borderRadius: 7,
-    backgroundColor: colors.teal,
+  brandTag: {
+    color: colors.accentText,
+    fontSize: 11,
+    fontWeight: "700",
+    letterSpacing: 1.2,
   },
   title: {
     color: colors.text,
-    fontSize: 38,
+    fontSize: 32,
     fontWeight: "700",
     letterSpacing: -0.5,
-    marginBottom: spacing.sm,
+    marginBottom: spacing.xs,
   },
   subtitle: {
     color: colors.textSoft,
-    fontSize: 18,
-    lineHeight: 27,
-    marginBottom: spacing.xxl,
+    fontSize: 16,
+    lineHeight: 24,
+    marginBottom: spacing.xl,
   },
   card: {
-    padding: spacing.xl,
+    padding: spacing.lg,
   },
   inputRow: {
     flexDirection: "row",
@@ -161,33 +137,28 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.inputBorder,
     borderRadius: radius.input,
-    minHeight: 58,
+    minHeight: 54,
     paddingHorizontal: spacing.lg,
     backgroundColor: colors.surface,
-  },
-  inputIcon: {
-    color: colors.textSoft,
-    fontSize: 20,
-    marginRight: spacing.md,
   },
   input: {
     flex: 1,
     color: colors.text,
-    fontSize: 17,
+    fontSize: 16,
     paddingVertical: spacing.md,
   },
   helper: {
     marginTop: spacing.md,
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: 14,
+    lineHeight: 20,
   },
   sendButton: {
-    marginTop: spacing.xl,
+    marginTop: spacing.lg,
   },
   termsFooter: {
     color: colors.textSoft,
-    fontSize: 14,
+    fontSize: 13,
     textAlign: "center",
-    marginTop: 96,
+    marginTop: spacing.xxl,
   },
 });

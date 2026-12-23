@@ -10,14 +10,17 @@
     "@smiu/contract": "workspace:*",
     "@smiu/platform": "workspace:*",
     "drizzle-orm": "^0.45.4",
+    "nodemailer": "^6.10.1",
     "pg": "^8.23.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
+    "sharp": "^0.34.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/express": "^5.0.6",
     "@types/multer": "^2.3.0",
+    "@types/nodemailer": "^6.4.17",
     "@types/pg": "^8.23.1",
     "dotenv": "^18.0.10",
     "drizzle-kit": "^0.31.11"

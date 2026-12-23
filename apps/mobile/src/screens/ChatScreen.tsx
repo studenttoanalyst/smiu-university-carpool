@@ -9,11 +9,19 @@ import {
 } from "react-native";
 import type { ChatMessage } from "@smiu/contract";
 import type { ApiClientContract } from "../api/client";
+import { illustrations } from "../assets";
 import { ChatStore } from "../state/chat";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import { BottomTabs, type MobileTab } from "../components/BottomTabs";
-import { ErrorText, Screen, VerifiedBadge } from "../components/Ui";
+import {
+  Avatar,
+  EmptyState,
+  ErrorText,
+  Screen,
+  VerifiedBadge,
+} from "../components/Ui";
 import { formatTime12h } from "../utils/format";
 
 export function ChatScreen({
@@ -72,7 +80,7 @@ export function ChatScreen({
     <Screen
       footer={
         onNavigateTab ? (
-          <BottomTabs active="rides" onNavigate={onNavigateTab} />
+          <BottomTabs active="chats" onNavigate={onNavigateTab} />
         ) : undefined
       }
       footerStyle={styles.tabsFooter}
@@ -92,12 +100,11 @@ export function ChatScreen({
           <ErrorText message={chatState.conversationsError} />
           {!chatState.conversationsLoading &&
           conversations.length === 0 ? (
-            <View style={styles.emptyBox}>
-              <Text style={styles.emptyTitle}>No conversations yet</Text>
-              <Text style={styles.emptyText}>
-                Your trip chats will appear here.
-              </Text>
-            </View>
+            <EmptyState
+              illustration={illustrations.noMessages}
+              title="No messages yet"
+              message="Chat opens after a driver accepts a seat request."
+            />
           ) : null}
           {conversations.map((c) => (
             <Pressable
@@ -106,11 +113,7 @@ export function ChatScreen({
               onPress={() => onOpen(c.conversation.id)}
             >
               <View style={styles.convoHeader}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>
-                    {(c.trip?.driverName ?? "S").slice(0, 1).toUpperCase()}
-                  </Text>
-                </View>
+                <Avatar name={c.trip?.driverName ?? "SMIU"} size={40} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.convoName} numberOfLines={1}>
                     {c.trip?.driverName ?? "SMIU driver"}
@@ -140,7 +143,7 @@ export function ChatScreen({
               style={styles.backButton}
               accessibilityLabel="Back"
             >
-              <Text style={styles.backArrow}>←</Text>
+              <Icon name="back" size={20} color={colors.text} />
             </Pressable>
             <View style={styles.headerInfo}>
               <View style={styles.nameRow}>
@@ -230,7 +233,7 @@ export function ChatScreen({
               {chatState.sending ? (
                 <ActivityIndicator color={colors.white} size="small" />
               ) : (
-                <Text style={styles.sendIcon}>➤</Text>
+                <Icon name="send" size={20} color={colors.white} />
               )}
             </Pressable>
             <Text style={styles.charCount}>{input.length} / 1000</Text>
@@ -334,9 +337,9 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.border,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: colors.border,
     alignItems: "center",
@@ -465,9 +468,9 @@ const styles = StyleSheet.create({
     minHeight: 44,
   },
   sendButton: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     backgroundColor: colors.primary,
     alignItems: "center",
     justifyContent: "center",

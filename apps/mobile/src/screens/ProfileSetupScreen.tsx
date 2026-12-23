@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { Gender, ProfileUpdateBody, UserProfile } from "@smiu/contract";
 import type { AuthStore } from "../state/auth";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import {
   AppTextInput,
@@ -57,8 +58,13 @@ export function ProfileSetupScreen({
   );
   const [department, setDepartment] = useState(existing?.department ?? "");
   const [semester, setSemester] = useState(existing?.semester ?? "");
+  const genderLocked =
+    mode === "edit" &&
+    existing?.gender !== undefined &&
+    existing.gender !== "not_specified";
   const [accepted, setAccepted] = useState(
-    existing?.termsAccepted === true || mode === "edit",
+    (existing?.termsAccepted === true && existing?.adultConfirmed === true) ||
+      mode === "edit",
   );
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -70,14 +76,15 @@ export function ProfileSetupScreen({
     }
     if (!accepted) {
       setLocalError(
-        "Please accept the Terms of Service and Campus Safety Guidelines.",
+        "Please confirm you are 18+ and accept the Terms of Service and Campus Safety Guidelines.",
       );
       return;
     }
     const body: ProfileUpdateBody = {
       fullName: fullName.trim(),
-      gender,
+      ...(!genderLocked ? { gender } : {}),
       acceptTerms: true,
+      confirmAdult: true,
       ...(department.trim().length > 0
         ? { department: department.trim() }
         : {}),
@@ -122,7 +129,9 @@ export function ProfileSetupScreen({
           style={styles.nameInput}
         />
 
-        <FieldLabel style={styles.fieldSpacing}>Gender</FieldLabel>
+        <FieldLabel style={styles.fieldSpacing}>
+          Gender {genderLocked ? "· Locked after setup" : ""}
+        </FieldLabel>
         <View style={styles.genderRow}>
           {(
             [
@@ -135,10 +144,15 @@ export function ProfileSetupScreen({
               <Pressable
                 key={option.value}
                 accessibilityRole="button"
-                onPress={() => setGender(option.value)}
+                accessibilityState={{ disabled: genderLocked }}
+                disabled={genderLocked}
+                onPress={() => {
+                  if (!genderLocked) setGender(option.value);
+                }}
                 style={[
                   styles.genderButton,
                   active && styles.genderButtonActive,
+                  genderLocked && !active && styles.genderButtonDisabled,
                 ]}
               >
                 <Text
@@ -155,7 +169,7 @@ export function ProfileSetupScreen({
         </View>
 
         <View style={styles.infoBox}>
-          <Text style={styles.infoIcon}>✓</Text>
+          <Icon name="safetyShield" size={18} color={colors.teal} />
           <Text style={styles.infoText}>
             Verified female students are eligible for women-only carpool trips
             once their student ID is confirmed.
@@ -189,10 +203,10 @@ export function ProfileSetupScreen({
           }}
           style={[styles.checkbox, accepted && styles.checkboxChecked]}
         >
-          {accepted ? <Text style={styles.checkboxMark}>✓</Text> : null}
+          {accepted ? <Icon name="check" size={15} color={colors.white} /> : null}
         </Pressable>
         <Text style={styles.termsText}>
-          I agree to the SMIU Carpool{" "}
+          I confirm that I am 18 years or older and agree to the Humraah{" "}
           <Text style={styles.termsLink}>Terms of Service</Text> and{" "}
           <Text style={styles.termsLink}>Campus Safety Guidelines</Text>.
         </Text>
@@ -261,6 +275,9 @@ const styles = StyleSheet.create({
     borderColor: colors.primary,
     backgroundColor: colors.tint,
     borderWidth: 1.5,
+  },
+  genderButtonDisabled: {
+    opacity: 0.45,
   },
   genderText: {
     color: colors.text,

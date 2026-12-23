@@ -1,4 +1,5 @@
 import type {
+  BlockedUser,
   ProfileUpdateBody,
   UserProfile,
   VerificationRequest,
@@ -161,8 +162,41 @@ export class AuthStore extends BaseStore<AuthState> {
   }
 
   async acceptTerms(): Promise<boolean> {
-    const user = await this.updateProfile({ acceptTerms: true });
+    const user = await this.updateProfile({
+      acceptTerms: true,
+      confirmAdult: true,
+    });
     return user !== null;
+  }
+
+  async listBlockedUsers(): Promise<BlockedUser[]> {
+    return this.client.listBlockedUsers();
+  }
+
+  async unblockUser(targetUserId: string): Promise<void> {
+    await this.client.unblockUser(targetUserId);
+  }
+
+  async deleteAccount(): Promise<boolean> {
+    this.patchState({ busy: true, error: null });
+    try {
+      await this.client.deleteAccount();
+      this.client.setToken(null);
+      await this.persistence.clearSession();
+      this.setState({
+        status: "unauthenticated",
+        token: null,
+        email: null,
+        user: null,
+        busy: false,
+        error: null,
+        otpSentAt: null,
+      });
+      return true;
+    } catch (error) {
+      this.patchState({ busy: false, error: errorMessage(error) });
+      return false;
+    }
   }
 
   async uploadCard(

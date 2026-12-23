@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -14,6 +16,12 @@ import {
 import type { Response } from "express";
 import {
   AdminLoginBodySchema,
+  AdminPlaceCreateBodySchema,
+  AdminPlaceSuggestionDecisionBodySchema,
+  AdminPlaceUpdateBodySchema,
+  AdminReportDecisionBodySchema,
+  AdminSettingsUpdateBodySchema,
+  AdminTripTakedownBodySchema,
   ModerationBodySchema,
   VerificationDecisionBodySchema,
 } from "@smiu/contract";
@@ -91,6 +99,34 @@ export class AdminController {
     return this.services.safetyAdmin.listReports(request.user!.id);
   }
 
+  @Get("reports/:reportId/evidence")
+  @UseGuards(AdminGuard)
+  listReportEvidence(
+    @Req() request: AuthenticatedRequest,
+    @Param("reportId") reportId: string,
+  ) {
+    return this.services.safetyAdmin.listReportEvidence(
+      request.user!.id,
+      reportId,
+    );
+  }
+
+  @Post("reports/:reportId/decision")
+  @UseGuards(AdminGuard)
+  @HttpCode(200)
+  decideReport(
+    @Req() request: AuthenticatedRequest,
+    @Param("reportId") reportId: string,
+    @Body() body: unknown,
+  ) {
+    const input = AdminReportDecisionBodySchema.parse(body);
+    return this.services.safetyAdmin.decideReport(
+      request.user!.id,
+      reportId,
+      input,
+    );
+  }
+
   @Post("users/:userId/moderate")
   @UseGuards(AdminGuard)
   @HttpCode(200)
@@ -105,6 +141,107 @@ export class AdminController {
       userId,
       input,
     );
+  }
+
+  @Post("trips/:tripId/takedown")
+  @UseGuards(AdminGuard)
+  @HttpCode(200)
+  takedownTrip(
+    @Req() request: AuthenticatedRequest,
+    @Param("tripId") tripId: string,
+    @Body() body: unknown,
+  ) {
+    const input = AdminTripTakedownBodySchema.parse(body ?? {});
+    return this.services.safetyAdmin.takedownTrip(
+      request.user!.id,
+      tripId,
+      input,
+    );
+  }
+
+  @Get("places")
+  @UseGuards(AdminGuard)
+  listPlaces(@Req() request: AuthenticatedRequest) {
+    return this.services.safetyAdmin.listPlacesAdmin(request.user!.id);
+  }
+
+  @Post("places")
+  @UseGuards(AdminGuard)
+  @HttpCode(201)
+  createPlace(@Req() request: AuthenticatedRequest, @Body() body: unknown) {
+    const input = AdminPlaceCreateBodySchema.parse(body);
+    return this.services.safetyAdmin.createPlaceAdmin(request.user!.id, input);
+  }
+
+  @Patch("places/:placeId")
+  @UseGuards(AdminGuard)
+  updatePlace(
+    @Req() request: AuthenticatedRequest,
+    @Param("placeId") placeId: string,
+    @Body() body: unknown,
+  ) {
+    const input = AdminPlaceUpdateBodySchema.parse(body);
+    return this.services.safetyAdmin.updatePlaceAdmin(
+      request.user!.id,
+      placeId,
+      input,
+    );
+  }
+
+  @Delete("places/:placeId")
+  @UseGuards(AdminGuard)
+  @HttpCode(204)
+  async deletePlace(
+    @Req() request: AuthenticatedRequest,
+    @Param("placeId") placeId: string,
+  ): Promise<void> {
+    await this.services.safetyAdmin.deletePlaceAdmin(request.user!.id, placeId);
+  }
+
+  @Get("places/suggestions")
+  @UseGuards(AdminGuard)
+  listPlaceSuggestions(@Req() request: AuthenticatedRequest) {
+    return this.services.safetyAdmin.listPlaceSuggestionsAdmin(
+      request.user!.id,
+    );
+  }
+
+  @Post("places/suggestions/:suggestionId/decision")
+  @UseGuards(AdminGuard)
+  @HttpCode(200)
+  decidePlaceSuggestion(
+    @Req() request: AuthenticatedRequest,
+    @Param("suggestionId") suggestionId: string,
+    @Body() body: unknown,
+  ) {
+    const input = AdminPlaceSuggestionDecisionBodySchema.parse(body);
+    return this.services.safetyAdmin.decidePlaceSuggestionAdmin(
+      request.user!.id,
+      suggestionId,
+      input,
+    );
+  }
+
+  @Get("settings")
+  @UseGuards(AdminGuard)
+  getSettings(@Req() request: AuthenticatedRequest) {
+    return this.services.safetyAdmin.getSettings(request.user!.id);
+  }
+
+  @Patch("settings")
+  @UseGuards(AdminGuard)
+  updateSettings(
+    @Req() request: AuthenticatedRequest,
+    @Body() body: unknown,
+  ) {
+    const input = AdminSettingsUpdateBodySchema.parse(body);
+    return this.services.safetyAdmin.updateSettings(request.user!.id, input);
+  }
+
+  @Get("stats")
+  @UseGuards(AdminGuard)
+  getStats(@Req() request: AuthenticatedRequest) {
+    return this.services.safetyAdmin.getWeeklyStats(request.user!.id);
   }
 
   @Get("audit-log")

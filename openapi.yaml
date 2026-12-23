@@ -120,6 +120,8 @@ components:
           enum: [active, suspended, banned]
         termsAccepted:
           type: boolean
+        adultConfirmed:
+          type: boolean
 
     Place:
       type: object
@@ -232,7 +234,7 @@ components:
           format: uuid
         note:
           type: string
-          maxLength: 300
+          maxLength: 140
 
     SeatRequest:
       type: object
@@ -423,9 +425,16 @@ paths:
                 department: { type: string }
                 semester: { type: string }
                 acceptTerms: { type: boolean }
+                confirmAdult: { type: boolean }
       responses:
         '200':
           description: Updated profile
+    delete:
+      tags: [Profile & Verification]
+      summary: Delete current user account and revoke all sessions (BR-15)
+      responses:
+        '204':
+          description: Account deleted
 
   /verification/card:
     post:
@@ -749,6 +758,12 @@ paths:
 
   # --- Safety ---
   /blocks:
+    get:
+      tags: [Safety]
+      summary: List users blocked by the current user
+      responses:
+        '200':
+          description: Blocked users list
     post:
       tags: [Safety]
       summary: Block a user (triggers UserBlocked in-transaction event)
@@ -764,6 +779,19 @@ paths:
       responses:
         '201':
           description: User blocked
+
+  /blocks/{targetUserId}:
+    delete:
+      tags: [Safety]
+      summary: Unblock a user (FR-21)
+      parameters:
+        - name: targetUserId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: User unblocked
 
   /reports:
     post:
@@ -883,3 +911,147 @@ paths:
       responses:
         '200':
           description: Audit log entries
+
+  /admin/reports/{reportId}/evidence:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: View report evidence snapshots (BR-12)
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Report evidence snapshots
+
+  /admin/reports/{reportId}/decision:
+    post:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Update report status (reviewing or closed)
+      parameters:
+        - name: reportId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Report updated
+
+  /admin/trips/{tripId}/takedown:
+    post:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Take down a trip (removes trip and cancels open seat requests)
+      parameters:
+        - name: tripId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Trip taken down
+
+  /admin/places:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: List all curated places
+      responses:
+        '200':
+          description: Places list
+    post:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Create a curated place
+      responses:
+        '201':
+          description: Place created
+
+  /admin/places/{placeId}:
+    patch:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Update a curated place
+      parameters:
+        - name: placeId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Place updated
+    delete:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Delete a curated place
+      parameters:
+        - name: placeId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Place deleted
+
+  /admin/places/suggestions:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: List student place suggestions
+      responses:
+        '200':
+          description: Place suggestions
+
+  /admin/places/suggestions/{suggestionId}/decision:
+    post:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Approve or reject a place suggestion
+      parameters:
+        - name: suggestionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Suggestion decided
+
+  /admin/settings:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Read system settings
+      responses:
+        '200':
+          description: System settings
+    patch:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Update system settings
+      responses:
+        '200':
+          description: Updated settings
+
+  /admin/stats:
+    get:
+      tags: [Admin]
+      security:
+        - adminCookie: []
+      summary: Read weekly platform statistics
+      responses:
+        '200':
+          description: Weekly statistics

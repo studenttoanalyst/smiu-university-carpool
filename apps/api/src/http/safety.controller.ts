@@ -1,8 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
+  Get,
   HttpCode,
   Inject,
+  Param,
   Post,
   Req,
   UseGuards,
@@ -16,6 +19,11 @@ import type { AuthenticatedRequest } from "./request-types";
 @UseGuards(AuthGuard)
 export class SafetyController {
   constructor(@Inject(API_SERVICES) private readonly services: ApiServices) {}
+
+  @Get("blocks")
+  listBlocks(@Req() request: AuthenticatedRequest) {
+    return this.services.identity.listBlockedUsers(request.user!.id);
+  }
 
   @Post("blocks")
   @HttpCode(201)
@@ -33,6 +41,15 @@ export class SafetyController {
       blockerId: record.blockerId,
       blockedId: record.blockedId,
     };
+  }
+
+  @Delete("blocks/:targetUserId")
+  @HttpCode(204)
+  async unblock(
+    @Req() request: AuthenticatedRequest,
+    @Param("targetUserId") targetUserId: string,
+  ): Promise<void> {
+    await this.services.identity.unblockUser(request.user!.id, targetUserId);
   }
 
   @Post("reports")

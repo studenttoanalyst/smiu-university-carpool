@@ -6,5 +6,6 @@ export const IDENTITY_ACCESS_MODULE = "identity-access" as const;
 
 export * from "./types";
 export * from "./repository";
+export * from "./drizzle-repository";
 export * from "./file-store";
 export * from "./service";

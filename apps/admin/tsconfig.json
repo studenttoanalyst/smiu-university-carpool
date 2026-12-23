@@ -5,7 +5,8 @@
     "types": ["node", "vite/client"],
     "jsx": "react-jsx",
     "paths": {
-      "@smiu/contract": ["../../packages/contract/src/index.ts"]
+      "@smiu/contract": ["../../packages/contract/src/index.ts"],
+      "@smiu/design-tokens": ["../../packages/design-tokens/src/index.ts"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx"]

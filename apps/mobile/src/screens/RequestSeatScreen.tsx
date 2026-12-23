@@ -12,11 +12,13 @@ import {
   type ApiClientContract,
 } from "../api/client";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import {
   AppTextInput,
   Card,
   ErrorText,
   FieldLabel,
+  HelperText,
   PrimaryButton,
   RoundIconButton,
 } from "../components/Ui";
@@ -26,7 +28,7 @@ import {
   seatsLeft,
 } from "../utils/format";
 
-const NOTE_MAX = 300;
+const NOTE_MAX = 140;
 
 function routeLabel(trip: TripSummary): string {
   const stops = trip.stops ?? [];
@@ -181,9 +183,12 @@ export function RequestSeatScreen({
                   : "No seats are available on this trip."}
               </Text>
 
-              <FieldLabel style={styles.noteLabel}>
-                Note to driver (optional)
-              </FieldLabel>
+              <View style={styles.noteLabelRow}>
+                <Icon name="note140" size={18} color={colors.textSoft} />
+                <FieldLabel style={styles.noteLabel}>
+                  Note to driver (optional)
+                </FieldLabel>
+              </View>
               <AppTextInput
                 value={note}
                 onChangeText={setNote}
@@ -192,6 +197,9 @@ export function RequestSeatScreen({
                 maxLength={NOTE_MAX}
                 style={styles.noteInput}
               />
+              <HelperText style={styles.noteCount}>
+                {note.length} / {NOTE_MAX}
+              </HelperText>
 
               <ErrorText message={error} />
 
@@ -220,7 +228,7 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     justifyContent: "flex-end",
-    backgroundColor: "rgba(100, 116, 139, 0.45)",
+    backgroundColor: colors.overlay,
   },
   backdrop: {
     position: "absolute",
@@ -242,7 +250,7 @@ const styles = StyleSheet.create({
     width: 64,
     height: 5,
     borderRadius: radius.pill,
-    backgroundColor: "#CBD5E1",
+    backgroundColor: colors.border,
     marginBottom: spacing.xl,
   },
   headerRow: {
@@ -270,8 +278,9 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "space-between",
-    backgroundColor: "#F3F7FE",
-    borderColor: colors.border,
+    backgroundColor: colors.tint,
+    borderWidth: 1,
+    borderColor: colors.tintBorder,
     borderRadius: radius.input,
     paddingHorizontal: spacing.lg,
     paddingVertical: spacing.lg,
@@ -327,9 +336,19 @@ const styles = StyleSheet.create({
     marginTop: spacing.md,
     lineHeight: 20,
   },
-  noteLabel: {
+  noteLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
     marginTop: spacing.xl,
+  },
+  noteLabel: {
     fontSize: 17,
+    marginBottom: 0,
+  },
+  noteCount: {
+    textAlign: "right",
+    marginTop: spacing.xs,
   },
   noteInput: {
     minHeight: 86,

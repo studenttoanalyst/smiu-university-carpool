@@ -96,9 +96,9 @@ export function VerifyCodeScreen({
       <RoundIconButton symbol="←" onPress={onBack} label="Back" />
 
       <View style={styles.header}>
-        <Text style={styles.title}>Verify Code</Text>
+        <Text style={styles.title}>Enter code</Text>
         <Text style={styles.subtitle}>
-          Enter the 6-digit code to finish signing in to SMIU Carpool.
+          Enter the 6-digit code to finish signing in to Humraah.
         </Text>
         <HelperText style={styles.emailHint}>Sent to {email}</HelperText>
       </View>

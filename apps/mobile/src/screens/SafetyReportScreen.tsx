@@ -10,6 +10,7 @@ import {
   ScrollView,
 } from "react-native";
 import type { ApiClientContract } from "../api/client";
+import { Icon } from "../components/Icon";
 import { colors, radius, spacing } from "../theme";
 
 const REASONS = [
@@ -22,13 +23,15 @@ const REASONS = [
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: "rgba(15, 39, 66, 0.35)",
+    backgroundColor: colors.overlay,
     justifyContent: "flex-end",
   },
   sheet: {
-    backgroundColor: "#FFFFFF",
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
+    backgroundColor: colors.surface,
+    borderTopLeftRadius: radius.card,
+    borderTopRightRadius: radius.card,
+    borderTopWidth: 1,
+    borderColor: colors.border,
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 32,
@@ -38,7 +41,7 @@ const styles = StyleSheet.create({
     width: 40,
     height: 4,
     borderRadius: 2,
-    backgroundColor: "#C8CCD1",
+    backgroundColor: colors.border,
     alignSelf: "center",
     marginBottom: 16,
   },
@@ -49,71 +52,74 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   title: {
-    color: "#111827",
+    color: colors.text,
     fontSize: 22,
     fontWeight: "700",
   },
   subtitle: {
-    color: "#6B7280",
+    color: colors.textSoft,
     fontSize: 14,
     marginBottom: 12,
   },
   closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    minWidth: 48,
+    minHeight: 48,
+    borderRadius: 24,
     borderWidth: 1,
-    borderColor: "#E5E7EB",
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
   closeButtonIcon: {
-    color: "#111827",
+    color: colors.text,
     fontSize: 16,
   },
   segmented: {
     flexDirection: "row",
-    backgroundColor: "#F0F3F9",
-    borderRadius: 12,
+    backgroundColor: colors.chipInactive,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderRadius: radius.input,
     padding: 4,
     marginBottom: 12,
   },
   segment: {
     flex: 1,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     paddingVertical: 10,
-    borderRadius: 8,
+    borderRadius: radius.small,
   },
   segmentActive: {
-    backgroundColor: "#FFFFFF",
+    backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: "#D1D5DB",
+    borderColor: colors.inkBorder,
   },
   segmentText: {
-    color: "#6B7280",
+    color: colors.textSoft,
     fontSize: 14,
     fontWeight: "500",
   },
   segmentTextActive: {
-    color: "#111827",
+    color: colors.text,
     fontWeight: "600",
   },
   infoBox: {
-    backgroundColor: "#F0F3F9",
+    backgroundColor: colors.tint,
     borderWidth: 1,
-    borderColor: "#D1D5DB",
-    borderRadius: 12,
+    borderColor: colors.tintBorder,
+    borderRadius: radius.small,
     padding: 12,
     marginBottom: 16,
   },
   infoText: {
-    color: "#4B5563",
+    color: colors.textSoft,
     fontSize: 13,
     lineHeight: 18,
   },
   sectionTitle: {
-    color: "#111827",
+    color: colors.text,
     fontSize: 15,
     fontWeight: "600",
     marginBottom: 8,
@@ -122,9 +128,10 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
+    minHeight: 48,
     borderWidth: 1,
-    borderColor: "#D1D5DB",
-    borderRadius: 12,
+    borderColor: colors.border,
+    borderRadius: radius.input,
     padding: 12,
     marginBottom: 8,
   },
@@ -137,7 +144,7 @@ const styles = StyleSheet.create({
     height: 20,
     borderRadius: 10,
     borderWidth: 2,
-    borderColor: "#D1D5DB",
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -151,68 +158,72 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
   },
   reasonText: {
-    color: "#111827",
+    color: colors.text,
     fontSize: 14,
     flex: 1,
   },
   detailsLabel: {
-    color: "#111827",
+    color: colors.text,
     fontSize: 15,
     fontWeight: "600",
     marginBottom: 8,
   },
   detailsOptional: {
-    color: "#6B7280",
+    color: colors.textSoft,
     fontSize: 13,
     fontWeight: "400",
   },
   detailsInput: {
     borderWidth: 1,
-    borderColor: "#D1D5DB",
-    borderRadius: 12,
+    borderColor: colors.inputBorder,
+    borderRadius: radius.input,
     padding: 12,
     minHeight: 80,
     textAlignVertical: "top",
-    color: "#111827",
+    color: colors.text,
     fontSize: 14,
   },
   submitButton: {
     backgroundColor: colors.primary,
-    borderRadius: 12,
+    borderRadius: radius.button,
+    minHeight: 48,
     paddingVertical: 14,
     alignItems: "center",
+    justifyContent: "center",
     marginTop: 16,
   },
   submitButtonText: {
-    color: "#FFFFFF",
+    color: colors.white,
     fontSize: 16,
     fontWeight: "600",
   },
   blockButton: {
-    backgroundColor: "#DC2626",
-    borderRadius: 12,
+    backgroundColor: colors.danger,
+    borderRadius: radius.button,
+    minHeight: 48,
     paddingVertical: 14,
     alignItems: "center",
+    justifyContent: "center",
     marginTop: 16,
   },
   blockButtonText: {
-    color: "#FFFFFF",
+    color: colors.white,
     fontSize: 16,
     fontWeight: "600",
   },
   successBox: {
-    backgroundColor: "#DCFCE7",
-    borderRadius: 12,
+    backgroundColor: colors.mint,
+    borderRadius: radius.small,
     padding: 12,
     marginTop: 12,
   },
   successText: {
-    color: "#166534",
+    color: colors.tealDark,
     fontSize: 14,
     fontWeight: "500",
   },
   errorText: {
-    color: "#DC2626",
+    color: colors.danger,
     fontSize: 14,
     marginTop: 8,
   },
@@ -311,9 +322,12 @@ export function SafetyReportScreen({
         <View style={styles.sheet}>
           <Pressable style={styles.handle} />
           <View style={styles.headerRow}>
-            <Text style={styles.title}>Safety & Reporting</Text>
-            <Pressable style={styles.closeButton} onPress={onClose}>
-              <Text style={styles.closeButtonIcon}>✕</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+              <Icon name="safetyShield" size={22} color={colors.primary} />
+              <Text style={styles.title}>Safety & Reporting</Text>
+            </View>
+            <Pressable style={styles.closeButton} onPress={onClose} accessibilityLabel="Close">
+              <Icon name="close" size={20} color={colors.text} />
             </Pressable>
           </View>
           <Text style={styles.subtitle}>
@@ -393,7 +407,7 @@ export function SafetyReportScreen({
                 <TextInput
                   style={styles.detailsInput}
                   placeholder="Share any context that helps our safety team..."
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={colors.placeholder}
                   value={details}
                   onChangeText={setDetails}
                   multiline
@@ -415,7 +429,7 @@ export function SafetyReportScreen({
                 disabled={submitting}
               >
                 {submitting ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={colors.white} />
                 ) : (
                   <Text style={styles.submitButtonText}>Submit Report</Text>
                 )}
@@ -438,7 +452,7 @@ export function SafetyReportScreen({
                 disabled={submitting}
               >
                 {submitting ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={colors.white} />
                 ) : (
                   <Text style={styles.blockButtonText}>Block User</Text>
                 )}

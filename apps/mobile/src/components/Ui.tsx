@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -9,13 +10,16 @@ import {
   Text,
   TextInput,
   View,
+  type ImageSourcePropType,
   type StyleProp,
   type TextInputProps,
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import type { IconName } from "../assets";
 import { colors, radius, spacing } from "../theme";
 import { initialsFromName } from "../utils/format";
+import { Icon } from "./Icon";
 
 export function Screen({
   children,
@@ -144,33 +148,41 @@ export function DangerLinkButton({
 
 export function RoundIconButton({
   symbol,
+  icon,
   onPress,
-  size = 52,
+  size = 48,
   label,
 }: {
-  symbol: string;
+  symbol?: string;
+  icon?: IconName;
   onPress?: () => void;
   size?: number;
   label?: string;
 }) {
+  const resolvedIcon: IconName | undefined =
+    icon ?? (symbol === "←" ? "back" : symbol === "🔔" ? "bell" : symbol === "✕" ? "close" : undefined);
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label ?? symbol}
+      accessibilityLabel={label ?? symbol ?? icon}
       onPress={onPress}
       style={[
         styles.roundButton,
         { width: size, height: size, borderRadius: size / 2 },
       ]}
     >
-      <Text style={styles.roundButtonText}>{symbol}</Text>
+      {resolvedIcon ? (
+        <Icon name={resolvedIcon} size={22} color={colors.text} />
+      ) : (
+        <Text style={styles.roundButtonText}>{symbol}</Text>
+      )}
     </Pressable>
   );
 }
 
 export function BellButton({ onPress }: { onPress?: () => void }) {
   return (
-    <RoundIconButton symbol="🔔" onPress={onPress} label="Notifications" />
+    <RoundIconButton icon="bell" onPress={onPress} label="Notifications" />
   );
 }
 
@@ -221,17 +233,40 @@ export function VerifiedBadge({
   if (variant === "pill") {
     return (
       <View style={styles.verifiedPill}>
-        <Text style={styles.verifiedPillIcon}>✔</Text>
+        <Icon name="verifiedBadge" size={16} color={colors.tealDark} />
         <Text style={styles.verifiedPillText}>{label}</Text>
       </View>
     );
   }
   return (
     <View style={styles.verifiedInline}>
-      <View style={styles.verifiedDot}>
-        <Text style={styles.verifiedDotText}>✓</Text>
-      </View>
+      <Icon name="verifiedBadge" size={18} color={colors.teal} />
       <Text style={styles.verifiedInlineText}>{label}</Text>
+    </View>
+  );
+}
+
+export function EmptyState({
+  illustration,
+  title,
+  message,
+  action,
+}: {
+  illustration: ImageSourcePropType;
+  title: string;
+  message?: string;
+  action?: ReactNode;
+}) {
+  return (
+    <View style={styles.emptyState}>
+      <Image
+        source={illustration}
+        resizeMode="contain"
+        style={styles.emptyArt}
+      />
+      <Text style={styles.emptyTitle}>{title}</Text>
+      {message ? <Text style={styles.emptyMessage}>{message}</Text> : null}
+      {action ? <View style={styles.emptyAction}>{action}</View> : null}
     </View>
   );
 }
@@ -302,9 +337,12 @@ export function PillChip({
       onPress={onPress}
       style={[styles.chip, active && styles.chipActive]}
     >
-      <Text style={[styles.chipText, active && styles.chipTextActive]}>
-        {active ? `✓ ${label}` : label}
-      </Text>
+      <View style={styles.chipInner}>
+        {active ? <Icon name="check" size={14} color={colors.white} /> : null}
+        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+          {label}
+        </Text>
+      </View>
     </Pressable>
   );
 }
@@ -334,8 +372,12 @@ export function ModalSheet({
         <View style={styles.modalSheet}>
           <View style={styles.modalHeader}>
             <Text style={styles.modalTitle}>{title}</Text>
-            <Pressable onPress={onClose} accessibilityLabel="Close">
-              <Text style={styles.modalClose}>✕</Text>
+            <Pressable
+              onPress={onClose}
+              accessibilityLabel="Close"
+              style={styles.modalCloseButton}
+            >
+              <Icon name="close" size={20} color={colors.text} />
             </Pressable>
           </View>
           <View style={styles.modalBody}>{children}</View>
@@ -419,15 +461,15 @@ export const styles = StyleSheet.create({
     flex: 1,
   },
   screenContent: {
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.lg,
     paddingTop: spacing.lg,
-    paddingBottom: spacing.xxl,
+    paddingBottom: spacing.xl,
   },
   footer: {
     backgroundColor: colors.background,
     borderTopWidth: 1,
     borderTopColor: colors.border,
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.lg,
     paddingTop: spacing.md,
     paddingBottom: spacing.lg,
   },
@@ -436,18 +478,19 @@ export const styles = StyleSheet.create({
     borderRadius: radius.card,
     borderWidth: 1,
     borderColor: colors.border,
-    padding: spacing.xl,
+    padding: spacing.lg,
   },
   primaryButton: {
     backgroundColor: colors.primary,
     borderRadius: radius.button,
-    minHeight: 56,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: spacing.lg,
   },
   primaryButtonCompact: {
-    minHeight: 44,
+    minHeight: 48,
+    minWidth: 48,
     borderRadius: 12,
     paddingHorizontal: spacing.md,
   },
@@ -483,6 +526,8 @@ export const styles = StyleSheet.create({
     fontWeight: "500",
   },
   roundButton: {
+    minWidth: 48,
+    minHeight: 48,
     backgroundColor: colors.surface,
     borderWidth: 1,
     borderColor: colors.border,
@@ -573,16 +618,16 @@ export const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   statusPillNeutral: {
-    backgroundColor: "#EEF2F7",
+    backgroundColor: colors.chipInactive,
   },
   statusPillTeal: {
     backgroundColor: colors.mint,
   },
   statusPillAmber: {
-    backgroundColor: "#FEF3C7",
+    backgroundColor: colors.pendingBg,
   },
   statusPillRed: {
-    backgroundColor: "#FEE2E2",
+    backgroundColor: colors.dangerSoft,
   },
   statusPillText: {
     fontSize: 13,
@@ -595,19 +640,26 @@ export const styles = StyleSheet.create({
     color: colors.tealDark,
   },
   statusPillAmberText: {
-    color: "#92400E",
+    color: colors.pendingText,
   },
   statusPillRedText: {
-    color: "#991B1B",
+    color: colors.danger,
   },
   avatar: {
-    backgroundColor: colors.tint,
+    backgroundColor: colors.sage,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: "center",
     justifyContent: "center",
   },
   avatarText: {
-    color: colors.primary,
+    color: colors.text,
     fontWeight: "700",
+  },
+  chipInner: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.xs,
   },
   chip: {
     backgroundColor: colors.surface,
@@ -717,5 +769,37 @@ export const styles = StyleSheet.create({
   selectOptionTextActive: {
     color: colors.primary,
     fontWeight: "600",
+  },
+  modalCloseButton: {
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  emptyState: {
+    alignItems: "center",
+    paddingVertical: spacing.xl,
+    paddingHorizontal: spacing.lg,
+    gap: spacing.sm,
+  },
+  emptyArt: {
+    width: 240,
+    height: 180,
+  },
+  emptyTitle: {
+    color: colors.text,
+    fontSize: 18,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  emptyMessage: {
+    color: colors.textSoft,
+    fontSize: 14,
+    lineHeight: 20,
+    textAlign: "center",
+  },
+  emptyAction: {
+    marginTop: spacing.md,
+    width: "100%",
   },
 });

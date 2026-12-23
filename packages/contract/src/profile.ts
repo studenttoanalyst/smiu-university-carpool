@@ -24,6 +24,7 @@ export const UserProfileSchema = z.object({
   verificationStatus: VerificationStatusSchema,
   accountStatus: AccountStatusSchema,
   termsAccepted: z.boolean().optional(),
+  adultConfirmed: z.boolean().optional(),
 });
 export type UserProfile = z.infer<typeof UserProfileSchema>;
 
@@ -33,6 +34,7 @@ export const ProfileUpdateBodySchema = z.object({
   department: z.string().optional(),
   semester: z.string().optional(),
   acceptTerms: z.boolean().optional(),
+  confirmAdult: z.boolean().optional(),
 });
 export type ProfileUpdateBody = z.infer<typeof ProfileUpdateBodySchema>;
 

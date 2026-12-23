@@ -12,7 +12,9 @@
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
     "@smiu/contract": "workspace:*",
+    "@smiu/design-tokens": "workspace:*",
     "expo": "^58.1.4",
+    "expo-secure-store": "^14.2.0",
     "react": "^19.3.1",
     "react-dom": "19.3.1",
     "react-native": "^0.89.1",

@@ -23,6 +23,7 @@ export interface ProfileRecord {
   gender: Gender;
   department: string | null;
   semester: string | null;
+  adultConfirmed: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -97,6 +98,7 @@ export interface UserProfileView {
   verificationStatus: VerificationStatus;
   accountStatus: AccountStatus;
   termsAccepted?: boolean;
+  adultConfirmed?: boolean;
 }
 
 export interface VisibilityScope {
@@ -146,6 +148,7 @@ export interface IdentityAccessRepository<Tx = unknown> {
       gender?: Gender;
       department?: string | null;
       semester?: string | null;
+      adultConfirmed?: boolean;
       createdAt?: Date;
     },
   ): Promise<ProfileRecord>;
@@ -153,9 +156,20 @@ export interface IdentityAccessRepository<Tx = unknown> {
     tx: Tx,
     userId: string,
     patch: Partial<
-      Pick<ProfileRecord, "fullName" | "gender" | "department" | "semester" | "updatedAt">
+      Pick<
+        ProfileRecord,
+        "fullName" | "gender" | "department" | "semester" | "adultConfirmed" | "updatedAt"
+      >
     >,
   ): Promise<ProfileRecord | null>;
+  deleteUser(tx: Tx, userId: string): Promise<boolean>;
+  deleteOtpsByEmail(tx: Tx, email: string): Promise<number>;
+  listVerificationRequestsByUser(
+    tx: Tx,
+    userId: string,
+  ): Promise<VerificationRequestRecord[]>;
+  listPendingCardPaths(tx: Tx): Promise<string[]>;
+  countUsers(tx: Tx): Promise<{ totalUsers: number; verifiedUsers: number }>;
 
   insertTermsAcceptance(
     tx: Tx,
@@ -204,10 +218,12 @@ export interface IdentityAccessRepository<Tx = unknown> {
   deleteExpiredOtps(tx: Tx, before: Date): Promise<number>;
 
   listBlockRelationsForUser(tx: Tx, userId: string): Promise<BlockRelation[]>;
+  listBlocksByBlocker(tx: Tx, blockerId: string): Promise<BlockRecord[]>;
   insertBlock(
     tx: Tx,
     input: { blockerId: string; blockedId: string; createdAt: Date },
   ): Promise<BlockRecord>;
+  deleteBlock(tx: Tx, blockerId: string, blockedId: string): Promise<boolean>;
 
   insertVerificationRequest(
     tx: Tx,

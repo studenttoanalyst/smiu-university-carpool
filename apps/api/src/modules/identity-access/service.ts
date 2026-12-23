@@ -1,10 +1,12 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, scryptSync, timingSafeEqual } from "node:crypto";
+import nodemailer, { type Transporter } from "nodemailer";
 import {
   BlockBodySchema,
   OtpRequestBodySchema,
   OtpVerifyBodySchema,
   ProfileUpdateBodySchema,
   type AccountStatus,
+  type BlockedUser,
   type Gender,
   type OtpRequestBody,
   type OtpVerifyBody,
@@ -53,7 +55,18 @@ import {
 } from "./types";
 
 export function normalizeEmail(email: string): string {
-  return email.trim().toLowerCase();
+  const trimmed = email.trim().toLowerCase();
+  const atIndex = trimmed.lastIndexOf("@");
+  if (atIndex === -1) return trimmed;
+  let local = trimmed.slice(0, atIndex);
+  let domain = trimmed.slice(atIndex + 1);
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") {
+    const plusIndex = local.indexOf("+");
+    if (plusIndex !== -1) local = local.slice(0, plusIndex);
+    local = local.replace(/\./g, "");
+  }
+  return `${local}@${domain}`;
 }
 
 export function hashEmail(email: string): string {
@@ -78,12 +91,72 @@ function generateOtpCode(): string {
 }
 
 function sameHash(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  const bufA = Buffer.from(a, "utf8");
+  const bufB = Buffer.from(b, "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
+
+export function hashAdminPassword(password: string, salt = randomBytes(16).toString("hex")): string {
+  const derived = scryptSync(password, salt, 64).toString("hex");
+  return `scrypt:${salt}:${derived}`;
+}
+
+export function verifyHashedAdminPassword(password: string, storedHash: string): boolean {
+  if (storedHash.startsWith("scrypt:")) {
+    const parts = storedHash.split(":");
+    const salt = parts[1];
+    const expectedHex = parts[2];
+    if (!salt || !expectedHex) return false;
+    const actual = scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, "hex");
+    if (actual.length !== expected.length) return false;
+    return timingSafeEqual(actual, expected);
   }
-  return diff === 0;
+  if (storedHash.startsWith("sha256:")) {
+    const expectedHex = storedHash.slice("sha256:".length);
+    const actual = createHash("sha256").update(password).digest();
+    const expected = Buffer.from(expectedHex, "hex");
+    if (actual.length !== expected.length) return false;
+    return timingSafeEqual(actual, expected);
+  }
+  return false;
+}
+
+export interface SmtpOtpConfig {
+  host?: string;
+  port?: number;
+  secure?: boolean;
+  user: string;
+  pass: string;
+  from: string;
+}
+
+export class SmtpOtpSender implements OtpSender {
+  private readonly transporter: Transporter;
+  private readonly from: string;
+
+  constructor(config: SmtpOtpConfig) {
+    this.from = config.from;
+    this.transporter = nodemailer.createTransport({
+      host: config.host ?? "smtp.gmail.com",
+      port: config.port ?? 465,
+      secure: config.secure ?? true,
+      auth: {
+        user: config.user,
+        pass: config.pass,
+      },
+    });
+  }
+
+  async send(email: string, code: string): Promise<void> {
+    await this.transporter.sendMail({
+      from: this.from,
+      to: email,
+      subject: "Your Humraah verification code",
+      text: `Your SMIU University Carpool (Humraah) verification code is ${code}. It expires in 5 minutes.`,
+    });
+  }
 }
 
 export interface OtpSender {
@@ -229,6 +302,7 @@ function toProfileView(
     verificationStatus: mapVerificationStatus(verification),
     accountStatus: user.accountStatus,
     termsAccepted,
+    adultConfirmed: profile.adultConfirmed,
   };
   if (profile.department !== null) view.department = profile.department;
   if (profile.semester !== null) view.semester = profile.semester;
@@ -237,7 +311,8 @@ function toProfileView(
 
 export interface AdminCredentials {
   email: string;
-  password: string;
+  password?: string;
+  passwordHash?: string;
 }
 
 export interface IdentityAccessServiceDeps<Tx> {
@@ -262,7 +337,8 @@ export class IdentityAccessService<Tx = unknown> {
   private readonly clock: Clock;
   private readonly otpSender: OtpSender;
   private readonly fileStore: FileStore;
-  private readonly adminCredentials: AdminCredentials;
+  private readonly adminEmail: string;
+  private readonly adminPasswordHash: string;
 
   constructor(deps: IdentityAccessServiceDeps<Tx>) {
     this.deps = deps;
@@ -270,10 +346,15 @@ export class IdentityAccessService<Tx = unknown> {
     this.clock = deps.clock ?? systemClock;
     this.otpSender = deps.otpSender ?? new ConsoleOtpSender();
     this.fileStore = deps.fileStore ?? new InMemoryFileStore();
-    this.adminCredentials = deps.adminCredentials ?? {
-      email: normalizeEmail(process.env.ADMIN_EMAIL ?? "admin@smiu.local"),
-      password: process.env.ADMIN_PASSWORD ?? "admin",
+    const creds = deps.adminCredentials ?? {
+      email: process.env.ADMIN_EMAIL ?? "admin@smiu.local",
+      ...(process.env.ADMIN_PASSWORD_HASH
+        ? { passwordHash: process.env.ADMIN_PASSWORD_HASH }
+        : { password: process.env.ADMIN_PASSWORD ?? "admin" }),
     };
+    this.adminEmail = normalizeEmail(creds.email);
+    this.adminPasswordHash =
+      creds.passwordHash ?? hashAdminPassword(creds.password ?? "admin");
   }
 
   private async loadProfile(
@@ -490,6 +571,30 @@ export class IdentityAccessService<Tx = unknown> {
       const now = this.clock.now();
       const user = await this.repo.findUserById(tx, userId);
       if (!user) throw notFound("Profile not found.");
+      const existingProfile = await this.loadProfile(tx, user, true);
+      if (!existingProfile) throw notFound("Profile not found.");
+
+      if (
+        parsed.gender !== undefined &&
+        existingProfile.gender !== "not_specified" &&
+        parsed.gender !== existingProfile.gender
+      ) {
+        throw conflict("Gender cannot be changed after initial setup.");
+      }
+
+      if (parsed.confirmAdult === false) {
+        throw badRequest("You must confirm that you are 18 years or older.");
+      }
+      if (
+        parsed.acceptTerms === true &&
+        parsed.confirmAdult !== true &&
+        !existingProfile.adultConfirmed
+      ) {
+        throw badRequest(
+          "You must confirm you are 18+ when accepting the Terms of Service.",
+        );
+      }
+
       await this.repo.updateProfile(tx, userId, {
         ...(parsed.fullName !== undefined ? { fullName: parsed.fullName } : {}),
         ...(parsed.gender !== undefined ? { gender: parsed.gender } : {}),
@@ -497,6 +602,7 @@ export class IdentityAccessService<Tx = unknown> {
           ? { department: parsed.department }
           : {}),
         ...(parsed.semester !== undefined ? { semester: parsed.semester } : {}),
+        ...(parsed.confirmAdult === true ? { adultConfirmed: true } : {}),
         updatedAt: now,
       });
       await this.repo.updateUser(tx, userId, { lastActiveAt: now, updatedAt: now });
@@ -512,6 +618,59 @@ export class IdentityAccessService<Tx = unknown> {
       return updated;
     });
     return view;
+  }
+
+  async deleteAccount(userId: string): Promise<void> {
+    const cardPaths = await runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const user = await this.repo.findUserById(tx, userId);
+      if (!user) throw notFound("User not found.");
+      const verifications = await this.repo.listVerificationRequestsByUser(
+        tx,
+        userId,
+      );
+      const paths = verifications
+        .map((v) => v.cardFilePath)
+        .filter((p) => p.length > 0);
+      uow.publish({ type: "AccountDeleted", payload: { userId } });
+      await this.repo.deleteSessionsByUserId(tx, userId);
+      await this.repo.deleteOtpsByEmail(tx, user.email);
+      await this.repo.deleteUser(tx, userId);
+      return paths;
+    });
+
+    for (const path of cardPaths) {
+      await this.fileStore.delete(path);
+    }
+  }
+
+  async listBlockedUsers(blockerId: string): Promise<BlockedUser[]> {
+    return runUnitOfWork(this.deps, async (uow) => {
+      const tx = uow.tx;
+      const blocks = await this.repo.listBlocksByBlocker(tx, blockerId);
+      const result: BlockedUser[] = [];
+      for (const b of blocks) {
+        const profile = await this.repo.findProfileByUserId(tx, b.blockedId);
+        result.push({
+          userId: b.blockedId,
+          fullName: profile?.fullName || "SMIU Student",
+          createdAt: b.createdAt.toISOString(),
+        });
+      }
+      return result;
+    });
+  }
+
+  async unblockUser(blockerId: string, targetUserId: string): Promise<void> {
+    const parsed = BlockBodySchema.parse({ targetUserId });
+    await runUnitOfWork(this.deps, async (uow) => {
+      const deleted = await this.repo.deleteBlock(
+        uow.tx,
+        blockerId,
+        parsed.targetUserId,
+      );
+      if (!deleted) throw notFound("Blocked user not found.");
+    });
   }
 
   async blockUser(blockerId: string, targetUserId: string): Promise<BlockRecord> {
@@ -771,10 +930,15 @@ export class IdentityAccessService<Tx = unknown> {
     password: string;
   }): Promise<{ token: string; user: UserProfileView }> {
     const email = normalizeEmail(input.email);
-    if (
-      email !== normalizeEmail(this.adminCredentials.email) ||
-      input.password !== this.adminCredentials.password
-    ) {
+    const emailMatch = sameHash(
+      createHash("sha256").update(email).digest("hex"),
+      createHash("sha256").update(this.adminEmail).digest("hex"),
+    );
+    const passwordMatch = verifyHashedAdminPassword(
+      input.password,
+      this.adminPasswordHash,
+    );
+    if (!emailMatch || !passwordMatch) {
       throw unauthorized("Invalid admin credentials.");
     }
     return runUnitOfWork(this.deps, async (uow) => {
@@ -812,6 +976,29 @@ export class IdentityAccessService<Tx = unknown> {
     return runUnitOfWork(this.deps, (uow) =>
       this.repo.deleteExpiredOtps(uow.tx, now),
     );
+  }
+
+  /** Scheduled cleanup: delete card images with no pending verification request. */
+  async sweepLeftoverCardImages(): Promise<number> {
+    const pendingPaths = await runUnitOfWork(this.deps, (uow) =>
+      this.repo.listPendingCardPaths(uow.tx),
+    );
+    const activeSet = new Set(pendingPaths);
+    const allFiles = await this.fileStore.listAllPaths();
+    let removed = 0;
+    for (const filePath of allFiles) {
+      if (!activeSet.has(filePath)) {
+        await this.fileStore.delete(filePath);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
+
+  async countUsersInTx(
+    tx: Tx,
+  ): Promise<{ totalUsers: number; verifiedUsers: number }> {
+    return this.repo.countUsers(tx);
   }
 }
 

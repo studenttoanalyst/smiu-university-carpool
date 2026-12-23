@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { ActivityIndicator, StyleSheet, Text, View } from "react-native";
 import type { TripSearchStore } from "../state/trips";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import {
   Avatar,
@@ -87,7 +88,7 @@ export function TripDetailScreen({
         <>
           {trip.womenOnly ? (
             <View style={styles.eligibilityBanner}>
-              <Text style={styles.bannerIcon}>✓</Text>
+              <Icon name="safetyShield" size={18} color={colors.teal} />
               <Text style={styles.bannerText}>
                 Women-only trip · Eligible via verified female profile
               </Text>
@@ -115,7 +116,10 @@ export function TripDetailScreen({
             <View style={styles.divider} />
 
             <View style={styles.metaRow}>
-              <Text style={styles.metaLabel}>Vehicle</Text>
+              <View style={styles.metaLabelRow}>
+                <Icon name="vehicleCar" size={18} color={colors.textSoft} />
+                <Text style={styles.metaLabel}>Vehicle</Text>
+              </View>
               <Text style={styles.metaValue}>
                 {trip.vehicleType === "car" ? "Car" : "Bike"}
               </Text>
@@ -167,7 +171,7 @@ export function TripDetailScreen({
             </View>
 
             <View style={styles.walkInfo}>
-              <Text style={styles.walkIcon}>➤</Text>
+              <Icon name="pickupPin" size={18} color={colors.primary} />
               <Text style={styles.walkText}>
                 Pickup and drop-off are within a 500 m walking radius of each
                 listed stop.
@@ -176,7 +180,10 @@ export function TripDetailScreen({
           </Card>
 
           <Card style={styles.seatCard}>
-            <Text style={styles.seatLabel}>Seat availability</Text>
+            <View style={styles.metaLabelRow}>
+              <Icon name="seatsCount" size={18} color={colors.text} />
+              <Text style={styles.seatLabel}>Seat availability</Text>
+            </View>
             <Text style={styles.seatValue}>
               {seatsOpen} of {trip.seatsOffered} seats open
             </Text>
@@ -280,6 +287,11 @@ const styles = StyleSheet.create({
     height: 1,
     backgroundColor: colors.border,
     marginVertical: spacing.lg,
+  },
+  metaLabelRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
   },
   metaRow: {
     flexDirection: "row",

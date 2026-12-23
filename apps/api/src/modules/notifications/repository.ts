@@ -26,6 +26,7 @@ export interface NotificationRepository<Tx = unknown> {
   countUnreadByUser(tx: Tx, userId: string): Promise<number>;
   /** Marks read only when the notification belongs to the user. */
   markReadForUser(tx: Tx, id: string, userId: string): Promise<boolean>;
+  deleteByUser(tx: Tx, userId: string): Promise<number>;
 }
 
 export function createInMemoryNotificationRepository(): NotificationRepository<unknown> & {
@@ -73,6 +74,16 @@ export function createInMemoryNotificationRepository(): NotificationRepository<u
       if (!row || row.userId !== userId) return false;
       if (!row.read) state.set(id, { ...row, read: true });
       return true;
+    },
+    async deleteByUser(_tx, userId) {
+      let count = 0;
+      for (const [id, row] of state.entries()) {
+        if (row.userId === userId) {
+          state.delete(id);
+          count += 1;
+        }
+      }
+      return count;
     },
   };
 }

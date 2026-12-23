@@ -105,6 +105,10 @@ export class NotificationsService<Tx = unknown> {
       if (!changed) throw notFound("Notification not found.");
     });
   }
+
+  async deleteForUserInTx(tx: Tx, userId: string): Promise<number> {
+    return this.repo.deleteByUser(tx, userId);
+  }
 }
 
 export function registerNotificationEventListeners<Tx>(
@@ -177,6 +181,14 @@ export function registerNotificationEventListeners<Tx>(
       title: "Verification revoked",
     };
   });
+
+  unsubscribers.push(
+    eventBus.subscribe("AccountDeleted", async (event, context) => {
+      const userId = event.payload.userId;
+      if (!userId) return;
+      await service.deleteForUserInTx(context.tx as Tx, userId);
+    }),
+  );
 
   return () => {
     for (const unsubscribe of unsubscribers) unsubscribe();

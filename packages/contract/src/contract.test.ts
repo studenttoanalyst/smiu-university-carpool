@@ -143,6 +143,9 @@ describe("seat requests, chat and notifications contract", () => {
       note: "Near gate",
     });
     expect(() => SeatRequestBodySchema.parse({ tripId: "nope" })).toThrow();
+    expect(() =>
+      SeatRequestBodySchema.parse({ tripId: UUID, note: "x".repeat(141) }),
+    ).toThrow();
     const request = SeatRequestSchema.parse({
       id: UUID,
       tripId: UUID2,

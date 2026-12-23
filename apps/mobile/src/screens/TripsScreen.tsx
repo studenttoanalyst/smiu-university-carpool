@@ -9,15 +9,19 @@ import {
 } from "react-native";
 import type { Place, TripSummary } from "@smiu/contract";
 import type { ApiClientContract } from "../api/client";
+import { illustrations } from "../assets";
 import { PlacesStore } from "../state/places";
 import type { TripSearchStore } from "../state/trips";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
+import { Wordmark } from "../components/Wordmark";
 import { useStore } from "../components/useStore";
 import { BottomTabs, type MobileTab } from "../components/BottomTabs";
 import { PlacePickerModal } from "../components/PlacePickerModal";
 import {
   BellButton,
   Card,
+  EmptyState,
   ErrorText,
   PillChip,
   Screen,
@@ -97,13 +101,17 @@ function TripCard({
 export function TripsScreen({
   client,
   searchStore,
+  userVerified = false,
   onOpenTrip,
   onNavigateTab,
+  onOpenNotifications,
 }: {
   client: ApiClientContract;
   searchStore: TripSearchStore;
+  userVerified?: boolean;
   onOpenTrip: (tripId: string) => void;
   onNavigateTab: (tab: MobileTab) => void;
+  onOpenNotifications?: () => void;
 }) {
   const state = useStore(searchStore);
   const placesStore = useMemo(() => new PlacesStore(client), [client]);
@@ -112,8 +120,13 @@ export function TripsScreen({
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
 
   useEffect(() => {
+    if (!userVerified && searchStore.getState().filters.womenOnly === true) {
+      searchStore.setFilters({ womenOnly: undefined });
+      void searchStore.search({ womenOnly: undefined });
+      return;
+    }
     void searchStore.search();
-  }, [searchStore]);
+  }, [searchStore, userVerified]);
 
   const filters = state.filters;
   const items = state.response?.items ?? [];
@@ -170,13 +183,8 @@ export function TripsScreen({
       contentStyle={styles.content}
     >
       <View style={styles.headerRow}>
-        <View style={styles.brandRow}>
-          <View style={styles.logoMini}>
-            <Text style={styles.logoMiniText}>↗</Text>
-          </View>
-          <Text style={styles.brandTitle}>SMIU Carpool</Text>
-        </View>
-        <BellButton />
+        <Wordmark variant="enLight" width={150} />
+        <BellButton onPress={onOpenNotifications} />
       </View>
 
       <Card style={styles.routeCard}>
@@ -201,7 +209,7 @@ export function TripsScreen({
             style={styles.swapButton}
             accessibilityLabel="Swap origin and destination"
           >
-            <Text style={styles.swapText}>⇄</Text>
+            <Icon name="swapDirection" size={22} color={colors.textSoft} />
           </Pressable>
 
           <View style={styles.routeField}>
@@ -224,7 +232,7 @@ export function TripsScreen({
 
         <View style={styles.dateRow}>
           <View style={styles.dateLeft}>
-            <Text style={styles.calendarIcon}>▦</Text>
+            <Icon name="calendarRecurring" size={18} color={colors.primary} />
             <Text style={styles.dateText}>{formatTodayDate()}</Text>
           </View>
           <Text style={styles.ridesCount}>
@@ -243,11 +251,13 @@ export function TripsScreen({
           active={filters.verifiedOnly === true}
           onPress={toggleVerified}
         />
-        <PillChip
-          label="Women-only"
-          active={filters.womenOnly === true}
-          onPress={toggleWomenOnly}
-        />
+        {userVerified ? (
+          <PillChip
+            label="Women-only"
+            active={filters.womenOnly === true}
+            onPress={toggleWomenOnly}
+          />
+        ) : null}
         <PillChip
           label="Car"
           active={filters.vehicleType === "car"}
@@ -262,6 +272,18 @@ export function TripsScreen({
 
       <ErrorText message={state.error} />
 
+      {!state.loading &&
+      state.response &&
+      state.response.radiusKm > 1.5 &&
+      items.length > 0 ? (
+        <View style={styles.radiusNoticeBox}>
+          <Text style={styles.radiusNoticeText}>
+            No exact rides within 1.5 km — showing matches within{" "}
+            {state.response.radiusKm} km.
+          </Text>
+        </View>
+      ) : null}
+
       {state.loading ? (
         <ActivityIndicator
           color={colors.primary}
@@ -270,12 +292,11 @@ export function TripsScreen({
       ) : null}
 
       {!state.loading && state.response && items.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyTitle}>No rides found</Text>
-          <Text style={styles.emptyText}>
-            Try another place or clear a filter to see more trips.
-          </Text>
-        </View>
+        <EmptyState
+          illustration={illustrations.noRides}
+          title="No rides found within 3 km"
+          message="Try another place or clear a filter to see more weekly trips."
+        />
       ) : null}
 
       {items.map((trip) => (
@@ -518,5 +539,19 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     marginTop: spacing.sm,
+  },
+  radiusNoticeBox: {
+    backgroundColor: colors.tint,
+    borderWidth: 1,
+    borderColor: colors.tintBorder,
+    borderRadius: radius.small,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    marginBottom: spacing.md,
+  },
+  radiusNoticeText: {
+    color: colors.accentText,
+    fontSize: 13,
+    fontWeight: "600",
   },
 });

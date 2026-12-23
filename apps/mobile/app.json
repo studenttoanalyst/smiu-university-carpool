@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Humraah",
+    "slug": "humraah-smiu-carpool",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/store/play_icon_512.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/logo/wordmark_en_dark.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1C3B2B"
+    },
+    "android": {
+      "package": "pk.edu.smiu.humraah",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/logo/app_icon.png",
+        "backgroundColor": "#1C3B2B"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "pk.edu.smiu.humraah"
+    },
+    "web": {
+      "favicon": "./assets/logo/app_icon.png"
+    }
+  }
+}

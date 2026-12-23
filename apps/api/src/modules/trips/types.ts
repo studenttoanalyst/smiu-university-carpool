@@ -5,8 +5,12 @@ export type TripStatus = "active" | "paused" | "removed";
 
 export const TRIP_MAX_STOPS = 5 as const;
 export const TRIP_MIN_STOPS = 2 as const;
-export const TRIP_SEARCH_RADIUS_KM = 3 as const;
+export const TRIP_SEARCH_RADIUS_KM = 1.5 as const;
+export const TRIP_SEARCH_FALLBACK_RADIUS_KM = 3 as const;
+export const TRIP_SEGMENT_BOX_PADDING_KM = 3 as const;
 export const TRIP_SEARCH_PAGE_SIZE = 20 as const;
+export const MAX_ACTIVE_TRIPS_PER_USER = 5 as const;
+export const STALE_TRIP_INACTIVITY_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface TripRecord {
   id: string;
@@ -73,8 +77,11 @@ export interface TripsRepository<Tx = unknown> {
   ): Promise<TripRecord>;
   findTripById(tx: Tx, id: string): Promise<TripRecord | null>;
   listTripsByDriver(tx: Tx, driverId: string): Promise<TripRecord[]>;
+  countActiveTripsByDriver(tx: Tx, driverId: string): Promise<number>;
   listActiveTrips(tx: Tx): Promise<TripRecord[]>;
   listAllTrips(tx: Tx): Promise<TripRecord[]>;
+  listStaleActiveTrips(tx: Tx, inactiveBefore: Date): Promise<TripRecord[]>;
+  countTripsCreatedSince(tx: Tx, since: Date): Promise<number>;
   updateTrip(
     tx: Tx,
     id: string,

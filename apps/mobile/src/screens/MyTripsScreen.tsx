@@ -8,12 +8,14 @@ import {
   View,
 } from "react-native";
 import type { TripSummary } from "@smiu/contract";
+import { illustrations } from "../assets";
 import type { MyTripsStore, MyTripsTab } from "../state/trips";
 import { colors, radius, spacing } from "../theme";
 import { useStore } from "../components/useStore";
 import { BottomTabs, type MobileTab } from "../components/BottomTabs";
 import {
   Card,
+  EmptyState,
   ErrorText,
   PrimaryButton,
   Screen,
@@ -81,13 +83,13 @@ function MyTripCard({
 
       <View style={styles.actionsRow}>
         <SecondaryButton
-          title={paused ? "▶ Resume" : "⏸ Pause"}
+          title={paused ? "Resume" : "Pause"}
           onPress={paused ? onResume : onPause}
           disabled={busy}
           style={styles.actionButton}
         />
         <SecondaryButton
-          title="✎ Edit"
+          title="Edit"
           onPress={onEdit}
           disabled={busy}
           style={styles.actionButton}
@@ -146,7 +148,7 @@ export function MyTripsScreen({
 
   return (
     <Screen
-      footer={<BottomTabs active="myTrips" onNavigate={onNavigateTab} />}
+      footer={<BottomTabs active="profile" onNavigate={onNavigateTab} />}
       footerStyle={styles.tabsFooter}
     >
       <View style={styles.headerRow}>
@@ -203,14 +205,11 @@ export function MyTripsScreen({
       ) : null}
 
       {!state.loading && visibleTrips.length === 0 ? (
-        <View style={styles.emptyBox}>
-          <Text style={styles.emptyTitle}>
-            No {state.tab} trips yet
-          </Text>
-          <Text style={styles.emptyText}>
-            Post a recurring weekly trip to offer seats to SMIU students.
-          </Text>
-        </View>
+        <EmptyState
+          illustration={illustrations.noRides}
+          title={`No ${state.tab} trips yet`}
+          message="Post a recurring weekly trip to offer seats to SMIU students."
+        />
       ) : null}
 
       {visibleTrips.map((trip) => (
@@ -272,7 +271,9 @@ const styles = StyleSheet.create({
   },
   segmented: {
     flexDirection: "row",
-    backgroundColor: "#EEF2F7",
+    backgroundColor: colors.chipInactive,
+    borderWidth: 1,
+    borderColor: colors.border,
     borderRadius: radius.card,
     padding: 4,
     marginBottom: spacing.md,

@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { launchImageLibrary } from "react-native-image-picker";
-import type { VerificationStatus } from "@smiu/contract";
+import type { BlockedUser, VerificationStatus } from "@smiu/contract";
 import { errorMessage } from "../api/client";
+import { illustrations } from "../assets";
 import type { AuthStore } from "../state/auth";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import { BottomTabs, type MobileTab } from "../components/BottomTabs";
 import {
@@ -13,7 +15,10 @@ import {
   Card,
   ErrorText,
   HelperText,
+  ModalSheet,
+  PrimaryButton,
   Screen,
+  SecondaryButton,
   StatusPill,
   VerifiedBadge,
 } from "../components/Ui";
@@ -42,14 +47,49 @@ export function ProfileVerificationScreen({
   auth,
   onNavigateTab,
   onEditProfile,
+  onOpenMyTrips,
+  onOpenBookings,
+  onOpenNotifications,
 }: {
   auth: AuthStore;
   onNavigateTab: (tab: MobileTab) => void;
   onEditProfile: () => void;
+  onOpenMyTrips?: () => void;
+  onOpenBookings?: () => void;
+  onOpenNotifications?: () => void;
 }) {
   const state = useStore(auth);
   const user = state.user;
   const [notice, setNotice] = useState<string | null>(null);
+  const [blockedOpen, setBlockedOpen] = useState(false);
+  const [blockedLoading, setBlockedLoading] = useState(false);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUser[]>([]);
+  const [blockedError, setBlockedError] = useState<string | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+
+  const openBlockedModal = async () => {
+    setBlockedOpen(true);
+    setBlockedLoading(true);
+    setBlockedError(null);
+    try {
+      const list = await auth.listBlockedUsers();
+      setBlockedUsers(list);
+    } catch (err) {
+      setBlockedError(errorMessage(err));
+    } finally {
+      setBlockedLoading(false);
+    }
+  };
+
+  const handleUnblock = async (targetUserId: string) => {
+    setBlockedError(null);
+    try {
+      await auth.unblockUser(targetUserId);
+      setBlockedUsers((prev) => prev.filter((item) => item.userId !== targetUserId));
+    } catch (err) {
+      setBlockedError(errorMessage(err));
+    }
+  };
 
   const pickAndUpload = async () => {
     if (state.busy) return;
@@ -66,10 +106,23 @@ export function ProfileVerificationScreen({
         setNotice("No image was selected.");
         return;
       }
+      const rawFile = (asset as { file?: Blob }).file;
+      const fileName =
+        asset.fileName ??
+        (rawFile && "name" in rawFile && typeof rawFile.name === "string"
+          ? rawFile.name
+          : "student-card.jpg");
+      const rawType = asset.type ?? rawFile?.type ?? "";
+      const mimeType =
+        rawType.toLowerCase() === "image/png" ||
+        fileName.toLowerCase().endsWith(".png")
+          ? "image/png"
+          : "image/jpeg";
       const request = await auth.uploadCard({
         uri: asset.uri,
-        name: asset.fileName ?? "student-card.jpg",
-        type: asset.type ?? "image/jpeg",
+        name: fileName,
+        type: mimeType,
+        ...(rawFile ? { file: rawFile } : {}),
       });
       if (request) {
         setNotice("Student ID submitted for verification.");
@@ -91,7 +144,7 @@ export function ProfileVerificationScreen({
           <Text style={styles.title}>Profile</Text>
           <Text style={styles.subtitle}>Account & student verification</Text>
         </View>
-        <BellButton />
+        <BellButton onPress={onOpenNotifications} />
       </View>
 
       <Card style={styles.cardSpacing}>
@@ -125,7 +178,7 @@ export function ProfileVerificationScreen({
         <View style={[styles.metaRow, styles.metaRowLast]}>
           <Text style={styles.metaLabel}>Eligibility</Text>
           <Text style={styles.metaValue} numberOfLines={2}>
-            {formatEligibility(user?.gender)}
+            {formatEligibility(user?.gender, user?.verificationStatus)}
           </Text>
         </View>
       </Card>
@@ -136,6 +189,39 @@ export function ProfileVerificationScreen({
           <Text style={styles.privateLabel}>Private</Text>
         </View>
 
+        {user?.verificationStatus === "pending" ? (
+          <View style={styles.verificationArtWrap}>
+            <Image
+              source={illustrations.verificationPending}
+              resizeMode="contain"
+              accessibilityLabel="Verification pending"
+              style={styles.verificationArt}
+            />
+            <Text style={styles.verificationArtTitle}>
+              Student ID under review
+            </Text>
+            <Text style={styles.verificationArtSub}>
+              SMIU admins are verifying your card. You can upload a clearer
+              photo anytime.
+            </Text>
+          </View>
+        ) : user?.verificationStatus === "rejected" ? (
+          <View style={styles.verificationArtWrap}>
+            <Image
+              source={illustrations.verificationRejected}
+              resizeMode="contain"
+              accessibilityLabel="Verification rejected"
+              style={styles.verificationArt}
+            />
+            <Text style={styles.verificationArtTitle}>
+              Please re-upload your Student ID
+            </Text>
+            <Text style={styles.verificationArtSub}>
+              Make sure your name and photo are clear and well lit.
+            </Text>
+          </View>
+        ) : null}
+
         <Pressable
           accessibilityRole="button"
           onPress={() => {
@@ -143,7 +229,7 @@ export function ProfileVerificationScreen({
           }}
           style={styles.uploadBox}
         >
-          <Text style={styles.uploadIcon}>▤</Text>
+          <Icon name="note140" size={28} color={colors.primary} style={styles.uploadIconImg} />
           <Text style={styles.uploadTitle}>Tap to upload Student ID</Text>
           <Text style={styles.uploadSubtitle}>
             JPEG or PNG · Up to 5 MB
@@ -151,7 +237,7 @@ export function ProfileVerificationScreen({
         </Pressable>
 
         <View style={styles.privacyRow}>
-          <Text style={styles.lockIcon}>🔒</Text>
+          <Icon name="safetyShield" size={18} color={colors.teal} />
           <Text style={styles.privacyText}>
             Visible only to verification admins. EXIF location and camera
             metadata are automatically stripped before storage.
@@ -167,11 +253,42 @@ export function ProfileVerificationScreen({
       </Card>
 
       <Card style={styles.actionsCard}>
+        {onOpenMyTrips ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onOpenMyTrips}
+              style={styles.actionRow}
+            >
+              <Icon name="vehicleCar" size={20} color={colors.text} style={styles.actionIconImg} />
+              <Text style={styles.actionLabel}>My Rides</Text>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+            <View style={styles.actionDivider} />
+          </>
+        ) : null}
+        {onOpenBookings ? (
+          <>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onOpenBookings}
+              style={styles.actionRow}
+            >
+              <Icon name="seatsCount" size={20} color={colors.text} style={styles.actionIconImg} />
+              <Text style={styles.actionLabel}>Seat Requests</Text>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+            <View style={styles.actionDivider} />
+          </>
+        ) : null}
         <Pressable
           accessibilityRole="button"
+          onPress={() => {
+            void openBlockedModal();
+          }}
           style={styles.actionRow}
         >
-          <Text style={styles.actionIcon}>⊘</Text>
+          <Icon name="cancel" size={20} color={colors.text} style={styles.actionIconImg} />
           <Text style={styles.actionLabel}>Blocked Users</Text>
           <Text style={styles.chevron}>›</Text>
         </Pressable>
@@ -181,7 +298,7 @@ export function ProfileVerificationScreen({
           onPress={onEditProfile}
           style={styles.actionRow}
         >
-          <Text style={styles.actionIcon}>✎</Text>
+          <Icon name="edit" size={20} color={colors.text} style={styles.actionIconImg} />
           <Text style={styles.actionLabel}>Edit Profile Details</Text>
           <Text style={styles.chevron}>›</Text>
         </Pressable>
@@ -193,13 +310,80 @@ export function ProfileVerificationScreen({
           }}
           style={styles.actionRow}
         >
-          <Text style={[styles.actionIcon, styles.signOutText]}>↪</Text>
+          <Icon name="back" size={20} color={colors.danger} style={styles.actionIconImg} />
           <Text style={[styles.actionLabel, styles.signOutText]}>
             Sign Out
           </Text>
           <View style={styles.chevronSpacer} />
         </Pressable>
+        <View style={styles.actionDivider} />
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => setDeleteOpen(true)}
+          style={styles.actionRow}
+        >
+          <Icon name="close" size={20} color={colors.danger} style={styles.actionIconImg} />
+          <Text style={[styles.actionLabel, styles.signOutText]}>
+            Delete Account
+          </Text>
+          <View style={styles.chevronSpacer} />
+        </Pressable>
       </Card>
+
+      <ModalSheet
+        visible={blockedOpen}
+        title="Blocked Users"
+        onClose={() => setBlockedOpen(false)}
+      >
+        {blockedLoading ? (
+          <ActivityIndicator color={colors.primary} />
+        ) : blockedUsers.length === 0 ? (
+          <HelperText>You have not blocked any students.</HelperText>
+        ) : (
+          <ScrollView style={{ maxHeight: 280 }}>
+            {blockedUsers.map((item) => (
+              <View key={item.userId} style={styles.blockedRow}>
+                <Text style={styles.blockedName}>{item.fullName}</Text>
+                <SecondaryButton
+                  title="Unblock"
+                  onPress={() => {
+                    void handleUnblock(item.userId);
+                  }}
+                />
+              </View>
+            ))}
+          </ScrollView>
+        )}
+        <ErrorText message={blockedError} />
+      </ModalSheet>
+
+      <ModalSheet
+        visible={deleteOpen}
+        title="Delete Account"
+        onClose={() => setDeleteOpen(false)}
+        footer={
+          <View style={{ gap: spacing.sm }}>
+            <PrimaryButton
+              title="Permanently Delete Account"
+              loading={state.busy}
+              onPress={() => {
+                void auth.deleteAccount().then((ok) => {
+                  if (ok) setDeleteOpen(false);
+                });
+              }}
+            />
+            <SecondaryButton
+              title="Cancel"
+              onPress={() => setDeleteOpen(false)}
+            />
+          </View>
+        }
+      >
+        <HelperText>
+          Deleting your account permanently removes your profile, sessions, and
+          active rides, and ends any open seat requests. This cannot be undone.
+        </HelperText>
+      </ModalSheet>
     </Screen>
   );
 }
@@ -301,6 +485,33 @@ const styles = StyleSheet.create({
     color: colors.textSoft,
     fontSize: 14,
   },
+  verificationArtWrap: {
+    alignItems: "center",
+    marginTop: spacing.md,
+    gap: spacing.xs,
+  },
+  verificationArt: {
+    width: 220,
+    height: 150,
+  },
+  verificationArtTitle: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "700",
+    textAlign: "center",
+  },
+  verificationArtSub: {
+    color: colors.textSoft,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: "center",
+  },
+  uploadIconImg: {
+    marginBottom: spacing.sm,
+  },
+  actionIconImg: {
+    marginRight: spacing.md,
+  },
   uploadBox: {
     marginTop: spacing.lg,
     borderWidth: 1.5,
@@ -377,5 +588,20 @@ const styles = StyleSheet.create({
   },
   signOutText: {
     color: colors.danger,
+  },
+  blockedRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingVertical: spacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
+  },
+  blockedName: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: "600",
+    flex: 1,
+    marginRight: spacing.md,
   },
 });

@@ -73,6 +73,7 @@ export interface SafetyAdminRepository<Tx = unknown> {
     tx: Tx,
     reportId: string,
   ): Promise<ReportEvidenceRecord[]>;
+  purgeClosedReportEvidenceBefore(tx: Tx, closedBefore: Date): Promise<number>;
 
   insertModerationAction(
     tx: Tx,
@@ -170,6 +171,26 @@ export function createInMemorySafetyAdminRepository(): SafetyAdminRepository<unk
         .filter((row) => row.reportId === reportId)
         .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
         .map(cloneEvidence);
+    },
+    async purgeClosedReportEvidenceBefore(_tx, closedBefore) {
+      const expiredReportIds = new Set<string>();
+      for (const report of reports.values()) {
+        if (
+          report.status === "closed" &&
+          report.closedAt !== null &&
+          report.closedAt.getTime() <= closedBefore.getTime()
+        ) {
+          expiredReportIds.add(report.id);
+        }
+      }
+      let purged = 0;
+      for (const [id, ev] of evidence.entries()) {
+        if (expiredReportIds.has(ev.reportId)) {
+          evidence.delete(id);
+          purged += 1;
+        }
+      }
+      return purged;
     },
 
     async insertModerationAction(_tx, input) {

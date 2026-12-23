@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Inject,
@@ -38,6 +39,12 @@ export class ProfileController {
   ) {
     const input = ProfileUpdateBodySchema.parse(body);
     return this.services.identity.updateProfile(request.user!.id, input);
+  }
+
+  @Delete("profile/me")
+  @HttpCode(204)
+  async deleteMe(@Req() request: AuthenticatedRequest): Promise<void> {
+    await this.services.identity.deleteAccount(request.user!.id);
   }
 
   @Post("verification/card")

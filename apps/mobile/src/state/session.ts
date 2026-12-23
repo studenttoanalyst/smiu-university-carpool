@@ -1,3 +1,6 @@
+import { Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
+
 export const SESSION_TOKEN_KEY = "smiu.session.token";
 export const SESSION_EMAIL_KEY = "smiu.session.email";
 
@@ -8,8 +11,7 @@ export interface KeyValueStorage {
 }
 
 /**
- * Lightweight fallback storage. Native builds can pass an adapter backed by
- * SecureStore or AsyncStorage without changing the auth store.
+ * Lightweight fallback storage for unit tests and non-DOM runtimes.
  */
 export class InMemoryStorage implements KeyValueStorage {
   private readonly values = new Map<string, string>();
@@ -25,6 +27,43 @@ export class InMemoryStorage implements KeyValueStorage {
   removeItem(key: string): void {
     this.values.delete(key);
   }
+}
+
+/**
+ * Native Android/iOS builds persist session tokens in expo-secure-store;
+ * Expo web falls back to localStorage.
+ */
+export function createExpoSecureStorage(): KeyValueStorage {
+  if (Platform.OS === "web") {
+    return {
+      getItem(key) {
+        if (typeof globalThis.localStorage === "undefined") return null;
+        return globalThis.localStorage.getItem(key);
+      },
+      setItem(key, value) {
+        if (typeof globalThis.localStorage !== "undefined") {
+          globalThis.localStorage.setItem(key, value);
+        }
+      },
+      removeItem(key) {
+        if (typeof globalThis.localStorage !== "undefined") {
+          globalThis.localStorage.removeItem(key);
+        }
+      },
+    };
+  }
+
+  return {
+    async getItem(key) {
+      return SecureStore.getItemAsync(key);
+    },
+    async setItem(key, value) {
+      await SecureStore.setItemAsync(key, value);
+    },
+    async removeItem(key) {
+      await SecureStore.deleteItemAsync(key);
+    },
+  };
 }
 
 export interface SessionPersistence {

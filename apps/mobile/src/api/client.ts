@@ -1,5 +1,6 @@
 import {
   BlockBodySchema,
+  BlockedUserSchema,
   ChatMessageBodySchema,
   ChatMessageSchema,
   ChatMessagesQuerySchema,
@@ -25,6 +26,7 @@ import {
   UserProfileSchema,
   VerificationRequestSchema,
   type BlockBody,
+  type BlockedUser,
   type ChatMessage,
   type ChatMessageBody,
   type ChatMessagesQuery,
@@ -174,6 +176,15 @@ export interface CardUploadFile {
   uri: string;
   name?: string;
   type?: string;
+  file?: Blob;
+}
+
+function normalizeImageMime(type?: string, name?: string): string {
+  const lower = (type ?? "").trim().toLowerCase();
+  if (lower === "image/png") return "image/png";
+  if (lower === "image/jpeg" || lower === "image/jpg") return "image/jpeg";
+  if (name && name.toLowerCase().endsWith(".png")) return "image/png";
+  return "image/jpeg";
 }
 
 export interface ApiClientOptions {
@@ -192,6 +203,7 @@ export interface ApiClientContract {
   logout(): Promise<void>;
   getProfile(): Promise<UserProfile>;
   updateProfile(body: ProfileUpdateBody): Promise<UserProfile>;
+  deleteAccount(): Promise<void>;
   uploadCard(file: CardUploadFile): Promise<VerificationRequest>;
   searchPlaces(query?: string | PlaceSearchQuery): Promise<Place[]>;
   suggestPlace(body: PlaceSuggestionBody): Promise<PlaceSuggestion>;
@@ -219,7 +231,9 @@ export interface ApiClientContract {
   ): Promise<ChatMessage>;
   listNotifications(): Promise<NotificationListResponse>;
   markNotificationRead(notificationId: string): Promise<void>;
+  listBlockedUsers(): Promise<BlockedUser[]>;
   blockUser(body: BlockBody): Promise<void>;
+  unblockUser(targetUserId: string): Promise<void>;
   reportUser(body: ReportBody): Promise<void>;
 }
 
@@ -380,14 +394,44 @@ export class ApiClient implements ApiClientContract {
 
   async uploadCard(file: CardUploadFile): Promise<VerificationRequest> {
     const formData = new FormData();
-    formData.append(
-      "file",
-      {
+    const fileName = file.name ?? "student-card.jpg";
+    const mimeType = normalizeImageMime(file.type, fileName);
+    const appendFile = formData.append.bind(formData) as unknown as (
+      key: string,
+      value: unknown,
+      filename?: string,
+    ) => void;
+    const isBrowser =
+      typeof (globalThis as { document?: unknown }).document !== "undefined";
+
+    if (file.file) {
+      appendFile("file", file.file, fileName);
+    } else if (
+      isBrowser ||
+      file.uri.startsWith("blob:") ||
+      file.uri.startsWith("data:")
+    ) {
+      const response = await this.fetchImpl(file.uri);
+      const rawBlob = await response.blob();
+      const resolvedMime = normalizeImageMime(
+        rawBlob.type || mimeType,
+        fileName,
+      );
+      const typedBlob =
+        rawBlob.type === resolvedMime
+          ? rawBlob
+          : new Blob([rawBlob], {
+              type: resolvedMime,
+              lastModified: Date.now(),
+            });
+      appendFile("file", typedBlob, fileName);
+    } else {
+      appendFile("file", {
         uri: file.uri,
-        name: file.name ?? "student-card.jpg",
-        type: file.type ?? "image/jpeg",
-      } as unknown as Blob,
-    );
+        name: fileName,
+        type: mimeType,
+      });
+    }
     return this.request<VerificationRequest>({
       method: "POST",
       path: "/verification/card",
@@ -587,12 +631,34 @@ export class ApiClient implements ApiClientContract {
     });
   }
 
+  async listBlockedUsers(): Promise<BlockedUser[]> {
+    return this.request<BlockedUser[]>({
+      method: "GET",
+      path: "/blocks",
+      schema: z.array(BlockedUserSchema),
+    });
+  }
+
   async blockUser(input: BlockBody): Promise<void> {
     const body = BlockBodySchema.parse(input);
     await this.request<void>({
       method: "POST",
       path: "/blocks",
       json: body,
+    });
+  }
+
+  async unblockUser(targetUserId: string): Promise<void> {
+    await this.request<void>({
+      method: "DELETE",
+      path: `/blocks/${encodeURIComponent(targetUserId)}`,
+    });
+  }
+
+  async deleteAccount(): Promise<void> {
+    await this.request<void>({
+      method: "DELETE",
+      path: "/profile/me",
     });
   }
 

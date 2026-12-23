@@ -14,4 +14,5 @@ export * from "./db/schema";
 export * from "./errors";
 export * from "./events";
 export * from "./scheduler";
+export * from "./settings";
 export * from "./unit-of-work";

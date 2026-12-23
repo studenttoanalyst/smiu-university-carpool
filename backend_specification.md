@@ -1,7 +1,7 @@
 # `BACKEND_SPEC.md` — SMIU University Carpool
 
-> **Status:** Working Baseline (Derived from Project Brief, ADR-01 to ADR-15, and Architecture & Design Roadmap)  
-> **Target Stack:** Node.js (LTS), strict TypeScript, NestJS, PostgreSQL (Docker Compose), Drizzle ORM, Zod
+> **Status:** Finalized Baseline v2.3 (Derived from Project Brief, ADR-01 to ADR-15, and Architecture & Design Roadmap)  
+> **Target Stack:** Node.js (LTS), strict TypeScript, NestJS 12, PostgreSQL 16 (Docker Compose), Drizzle ORM, Zod
 
 ---
 
@@ -98,11 +98,13 @@
   * Private local folder outside any publicly served path, random filenames, no public links.
   * JPEG/PNG up to 5 MB; re-saved on upload (`sharp`) to strip metadata (e.g., GPS).
   * Admin views image through an authenticated endpoint that logs to `AuditEntry`; file is deleted immediately after admin decision.
+* **Seat-Request & Trip Caps (FR-07 / BR-02 / FR-14):** Maximum 5 active trips per driver, maximum 5 pending seat requests per rider, and maximum 140 characters per seat-request note.
+* **Email Normalization & Profile Rules (BR-14 / FR-03 / FR-05 / FR-21):** Gmail dot and `+suffix` normalization before lookup/ban hashing; Terms + 18+ confirmation required and gender locked after initial setup; in-app account deletion (`DELETE /profile/me`) and unblock (`DELETE /blocks/:targetUserId`).
 * **Trip Search (`TripSegment`):**
   * One row per route leg (max 4 per trip) with bounding box padded by max radius (`3 km`).
   * Step 1: DB pre-filter (status, day, time, vehicle, gender, verified, `visibilityScope`, leg box).
   * Step 2: `matchRoute` exact distance/direction check in `Places`.
-  * Step 3: Rank and paginate (repeat with wider radius if 0 results).
+  * Step 3: Rank and paginate (`1.5 km` primary radius, falling back to `3 km` with an on-screen notice when expanded).
 * **Places (`LocationProvider` adapter):**
   * Loads the 373 curated places into memory at startup; refreshes on admin edit.
   * Case/punctuation/hyphen/space-insensitive alias matching.
@@ -125,9 +127,9 @@
 
 ---
 
-## 5. Verification & Gate Checks (S0 & Core Tests)
+## 5. Verification & Gate Checks (Core Tests)
 
-* **S0 Gate:** One-command PostgreSQL + API startup, forbidden import fails `dependency-cruiser`, CI smoke test passes, and two Android phones hit the laptop API + WebSocket over hotspot (Flutter fallback if mobile build stalls beyond 2 working days).
+* **Release Gate:** One-command PostgreSQL + API startup, forbidden import fails `dependency-cruiser`, CI smoke test passes, and two Android phones hit the laptop API + WebSocket over hotspot.
 * **Q-01 Seat Race:** 10 parallel accepts on 2 free seats across 100 runs → exactly 2 succeed, 8 fail, drift check passes.
 * **Q-03 Search Speed:** 10,000 seeded active trips (including ~30% cross-city) → p95 < 500 ms.
 * **Q-04 Chat Delivery:** 50 connections → p95 < 2 s; duplicate UUID retries leave 1 message (`AS-06`).

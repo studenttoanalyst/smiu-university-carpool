@@ -65,6 +65,7 @@ describe("visibilityScope", () => {
       gender: "female",
       department: null,
       semester: null,
+      adultConfirmed: true,
       createdAt: new Date(0),
       updatedAt: new Date(0),
     };

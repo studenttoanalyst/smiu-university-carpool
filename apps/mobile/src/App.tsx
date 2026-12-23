@@ -1,16 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChatStore } from "./state/chat";
-import { ActivityIndicator, StyleSheet, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { createApiClient } from "./api/client";
 import { AuthStore } from "./state/auth";
 import {
+  createExpoSecureStorage,
   createSessionPersistence,
-  InMemoryStorage,
 } from "./state/session";
 import { TripFormStore, MyTripsStore, TripSearchStore } from "./state/trips";
 import { BookingsStore } from "./state/bookings";
 import { useStore } from "./components/useStore";
 import type { MobileTab } from "./components/BottomTabs";
+import { Wordmark } from "./components/Wordmark";
+import { OnboardingScreen } from "./screens/OnboardingScreen";
+import { HomeScreen } from "./screens/HomeScreen";
 import { SignInScreen } from "./screens/SignInScreen";
 import { VerifyCodeScreen } from "./screens/VerifyCodeScreen";
 import { ProfileSetupScreen } from "./screens/ProfileSetupScreen";
@@ -24,12 +27,14 @@ import { RequestSeatScreen } from "./screens/RequestSeatScreen";
 import { ChatScreen } from "./screens/ChatScreen";
 import { NotificationsScreen } from "./screens/NotificationsScreen";
 import { SafetyReportScreen } from "./screens/SafetyReportScreen";
-import { colors } from "./theme";
+import { colors, spacing } from "./theme";
 
 type Route =
+  | { name: "onboarding" }
   | { name: "signIn" }
   | { name: "verifyCode"; email: string }
   | { name: "profileSetup"; mode: "setup" | "edit" }
+  | { name: "home" }
   | { name: "profile" }
   | { name: "trips" }
   | { name: "tripDetail"; tripId: string; requestSeatOpen?: boolean }
@@ -43,7 +48,7 @@ type Route =
 export default function App() {
   const services = useMemo(() => {
     const client = createApiClient();
-    const persistence = createSessionPersistence(new InMemoryStorage());
+    const persistence = createSessionPersistence(createExpoSecureStorage());
     const auth = new AuthStore({ client, persistence });
     const tripSearch = new TripSearchStore(client);
     const tripForm = new TripFormStore(client);
@@ -55,14 +60,17 @@ export default function App() {
 
   const authState = useStore(services.auth);
   const tripSearchState = useStore(services.tripSearch);
-  const [route, setRoute] = useState<Route>({ name: "signIn" });
+  const [route, setRoute] = useState<Route>({ name: "onboarding" });
 
   useEffect(() => {
     void services.auth.restore();
   }, [services.auth]);
 
   useEffect(() => {
-    if (authState.status === "authenticated" && route.name === "signIn") {
+    if (
+      authState.status === "authenticated" &&
+      (route.name === "signIn" || route.name === "onboarding")
+    ) {
       const user = authState.user;
       const needsSetup =
         !user ||
@@ -71,11 +79,12 @@ export default function App() {
       setRoute(
         needsSetup
           ? { name: "profileSetup", mode: "setup" }
-          : { name: "trips" },
+          : { name: "home" },
       );
     }
     if (
       authState.status === "unauthenticated" &&
+      route.name !== "onboarding" &&
       route.name !== "signIn" &&
       route.name !== "verifyCode"
     ) {
@@ -84,20 +93,23 @@ export default function App() {
   }, [authState.status, authState.user, route.name]);
 
   const navigateTab = (tab: MobileTab) => {
-    if (tab === "rides") setRoute({ name: "trips" });
+    if (tab === "home") setRoute({ name: "home" });
+    else if (tab === "rides") setRoute({ name: "trips" });
     else if (tab === "offer") setRoute({ name: "postTrip" });
-    else if (tab === "myTrips") setRoute({ name: "myTrips" });
+    else if (tab === "chats") setRoute({ name: "chat" });
     else setRoute({ name: "profile" });
   };
 
   if (
     authState.status === "loading" ||
     (authState.status === "authenticated" &&
-      (route.name === "signIn" || route.name === "verifyCode"))
+      (route.name === "onboarding" ||
+        route.name === "signIn" ||
+        route.name === "verifyCode"))
   ) {
     return (
       <View style={styles.splash}>
-        <ActivityIndicator color={colors.primary} size="large" />
+        <Wordmark variant="enLight" width={260} />
       </View>
     );
   }
@@ -106,6 +118,11 @@ export default function App() {
     authState.status === "unauthenticated" &&
     route.name !== "verifyCode"
   ) {
+    if (route.name === "onboarding") {
+      return (
+        <OnboardingScreen onStart={() => setRoute({ name: "signIn" })} />
+      );
+    }
     return (
       <SignInScreen
         auth={services.auth}
@@ -115,6 +132,10 @@ export default function App() {
   }
 
   switch (route.name) {
+    case "onboarding":
+      return (
+        <OnboardingScreen onStart={() => setRoute({ name: "signIn" })} />
+      );
     case "signIn":
       return (
         <SignInScreen
@@ -135,7 +156,7 @@ export default function App() {
             setRoute(
               needsSetup
                 ? { name: "profileSetup", mode: "setup" }
-                : { name: "trips" },
+                : { name: "home" },
             );
           }}
         />
@@ -147,9 +168,22 @@ export default function App() {
           mode={route.mode}
           onBack={() => {
             if (route.mode === "edit") setRoute({ name: "profile" });
-            else setRoute({ name: "trips" });
+            else setRoute({ name: "home" });
           }}
           onContinue={() => setRoute({ name: "profile" })}
+        />
+      );
+    case "home":
+      return (
+        <HomeScreen
+          user={authState.user}
+          myTripsStore={services.myTrips}
+          bookingsStore={services.bookings}
+          onFindRide={() => setRoute({ name: "trips" })}
+          onPostRide={() => setRoute({ name: "postTrip" })}
+          onOpenNotifications={() => setRoute({ name: "notifications" })}
+          onOpenProfile={() => setRoute({ name: "profile" })}
+          onNavigateTab={navigateTab}
         />
       );
     case "profile":
@@ -160,6 +194,9 @@ export default function App() {
           onEditProfile={() =>
             setRoute({ name: "profileSetup", mode: "edit" })
           }
+          onOpenMyTrips={() => setRoute({ name: "myTrips" })}
+          onOpenBookings={() => setRoute({ name: "myBookings" })}
+          onOpenNotifications={() => setRoute({ name: "notifications" })}
         />
       );
     case "trips":
@@ -167,8 +204,10 @@ export default function App() {
         <TripsScreen
           client={services.client}
           searchStore={services.tripSearch}
+          userVerified={authState.user?.verificationStatus === "verified"}
           onNavigateTab={navigateTab}
           onOpenTrip={(tripId) => setRoute({ name: "tripDetail", tripId })}
+          onOpenNotifications={() => setRoute({ name: "notifications" })}
         />
       );
     case "tripDetail":
@@ -198,10 +237,11 @@ export default function App() {
         <PostTripScreen
           client={services.client}
           formStore={services.tripForm}
+          userVerified={authState.user?.verificationStatus === "verified"}
           editTripId={route.tripId}
           onBack={() =>
             setRoute(
-              route.tripId ? { name: "myTrips" } : { name: "trips" },
+              route.tripId ? { name: "myTrips" } : { name: "home" },
             )
           }
           onSaved={() => setRoute({ name: "myTrips" })}
@@ -251,6 +291,8 @@ export default function App() {
           bookingsStore={services.bookings}
           onNavigateTab={navigateTab}
           onOpenTrip={(tripId) => setRoute({ name: "tripDetail", tripId })}
+          onOpenChat={() => setRoute({ name: "chat" })}
+          onOpenNotifications={() => setRoute({ name: "notifications" })}
         />
       );
     default:
@@ -264,5 +306,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: colors.background,
+    gap: spacing.sm,
   },
 });

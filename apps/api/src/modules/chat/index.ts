@@ -5,4 +5,5 @@
 export const CHAT_MODULE = "chat" as const;
 
 export * from "./repository";
+export * from "./drizzle-repository";
 export * from "./service";

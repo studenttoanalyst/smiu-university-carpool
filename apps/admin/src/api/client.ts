@@ -1,15 +1,37 @@
 import {
   AdminLoginBodySchema,
-  AdminVerificationItemSchema,
+  AdminPlaceCreateBodySchema,
+  AdminPlaceSuggestionDecisionBodySchema,
+  AdminPlaceUpdateBodySchema,
+  AdminReportDecisionBodySchema,
+  AdminReportEvidenceSchema,
   AdminReportSchema,
+  AdminSettingsSchema,
+  AdminSettingsUpdateBodySchema,
+  AdminTripTakedownBodySchema,
+  AdminVerificationItemSchema,
+  AdminWeeklyStatsSchema,
   AuditEntrySchema,
   ModerationBodySchema,
+  PlaceSchema,
+  PlaceSuggestionSchema,
   VerificationDecisionBodySchema,
   type AdminLoginBody,
-  type AdminVerificationItem,
+  type AdminPlaceCreateBody,
+  type AdminPlaceSuggestionDecisionBody,
+  type AdminPlaceUpdateBody,
   type AdminReport,
+  type AdminReportDecisionBody,
+  type AdminReportEvidence,
+  type AdminSettings,
+  type AdminSettingsUpdateBody,
+  type AdminTripTakedownBody,
+  type AdminVerificationItem,
+  type AdminWeeklyStats,
   type AuditEntry,
   type ModerationBody,
+  type Place,
+  type PlaceSuggestion,
   type VerificationDecisionBody,
 } from "@smiu/contract";
 import { z } from "zod";
@@ -70,9 +92,7 @@ function fallbackMessageForStatus(status: number): string {
     case 429:
       return "Too many requests. Try again later.";
     default:
-      return status >= 500
-        ? "Internal server error."
-        : "Request failed.";
+      return status >= 500 ? "Internal server error." : "Request failed.";
   }
 }
 
@@ -110,7 +130,22 @@ export interface AdminApiClientContract {
   viewCard(verificationId: string): Promise<{ bytes: ArrayBuffer; contentType: string }>;
   decideVerification(verificationId: string, body: VerificationDecisionBody): Promise<void>;
   listReports(): Promise<AdminReport[]>;
+  listReportEvidence(reportId: string): Promise<AdminReportEvidence[]>;
+  decideReport(reportId: string, body: AdminReportDecisionBody): Promise<AdminReport>;
   moderate(userId: string, body: ModerationBody): Promise<void>;
+  takedownTrip(tripId: string, body?: AdminTripTakedownBody): Promise<void>;
+  listPlaces(): Promise<Place[]>;
+  createPlace(body: AdminPlaceCreateBody): Promise<Place>;
+  updatePlace(placeId: string, body: AdminPlaceUpdateBody): Promise<Place>;
+  deletePlace(placeId: string): Promise<void>;
+  listPlaceSuggestions(): Promise<PlaceSuggestion[]>;
+  decidePlaceSuggestion(
+    suggestionId: string,
+    body: AdminPlaceSuggestionDecisionBody,
+  ): Promise<{ suggestion: PlaceSuggestion; place?: Place }>;
+  getSettings(): Promise<AdminSettings>;
+  updateSettings(body: AdminSettingsUpdateBody): Promise<AdminSettings>;
+  getWeeklyStats(): Promise<AdminWeeklyStats>;
   listAuditLog(limit?: number): Promise<AuditEntry[]>;
 }
 
@@ -128,7 +163,7 @@ export class AdminApiClient implements AdminApiClientContract {
   private async request<T>(
     path: string,
     options: {
-      method: "GET" | "POST";
+      method: "GET" | "POST" | "PATCH" | "DELETE";
       body?: unknown;
       schema?: z.ZodType<T>;
     },
@@ -143,9 +178,7 @@ export class AdminApiClient implements AdminApiClientContract {
       method: options.method,
       headers,
       credentials: "include",
-      ...(options.body !== undefined
-        ? { body: JSON.stringify(options.body) }
-        : {}),
+      ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
     });
 
     if (!response.ok) {
@@ -166,11 +199,7 @@ export class AdminApiClient implements AdminApiClientContract {
       );
     }
 
-    if (response.status === 204) {
-      return undefined as T;
-    }
-
-    if (options.schema === undefined) {
+    if (response.status === 204 || options.schema === undefined) {
       return undefined as T;
     }
 
@@ -182,48 +211,22 @@ export class AdminApiClient implements AdminApiClientContract {
     body: AdminLoginBody,
   ): Promise<{ user: { id: string; fullName: string } }> {
     const parsed = AdminLoginBodySchema.parse(body);
-    const response = await this.fetchImpl(`${this.baseUrl}/admin/auth/login`, {
+    return this.request("/admin/auth/login", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      credentials: "include",
-      body: JSON.stringify(parsed),
+      body: parsed,
+      schema: z.object({
+        user: z.object({ id: z.uuid(), fullName: z.string() }),
+      }),
     });
-
-    if (!response.ok) {
-      let message = fallbackMessageForStatus(response.status);
-      try {
-        const raw = await response.text();
-        if (raw.length > 0) {
-          const parsed = JSON.parse(raw) as { message?: string };
-          if (parsed.message) message = parsed.message;
-        }
-      } catch {
-        // ignore
-      }
-      throw new AdminApiError(
-        message,
-        fallbackCodeForStatus(response.status),
-        response.status,
-      );
-    }
-
-    const data: unknown = await response.json();
-    const schema = z.object({
-      user: z.object({ id: z.uuid(), fullName: z.string() }),
-    });
-    return schema.parse(data);
   }
 
-  async logout(): Promise<void> {
-    // No dedicated logout endpoint; just clear client-side state.
-    // The cookie will expire server-side.
-  }
+  async logout(): Promise<void> {}
 
   async listVerifications(): Promise<AdminVerificationItem[]> {
-    return this.request<AdminVerificationItem[]>(
-      "/admin/verifications",
-      { method: "GET", schema: z.array(AdminVerificationItemSchema) },
-    );
+    return this.request("/admin/verifications", {
+      method: "GET",
+      schema: z.array(AdminVerificationItemSchema),
+    });
   }
 
   async viewCard(
@@ -251,25 +254,137 @@ export class AdminApiClient implements AdminApiClientContract {
     body: VerificationDecisionBody,
   ): Promise<void> {
     const parsed = VerificationDecisionBodySchema.parse(body);
-    await this.request<void>(
+    await this.request(
       `/admin/verifications/${encodeURIComponent(verificationId)}/decision`,
       { method: "POST", body: parsed },
     );
   }
 
   async listReports(): Promise<AdminReport[]> {
-    return this.request<AdminReport[]>(
-      "/admin/reports",
-      { method: "GET", schema: z.array(AdminReportSchema) },
-    );
+    return this.request("/admin/reports", {
+      method: "GET",
+      schema: z.array(AdminReportSchema),
+    });
+  }
+
+  async listReportEvidence(reportId: string): Promise<AdminReportEvidence[]> {
+    return this.request(`/admin/reports/${encodeURIComponent(reportId)}/evidence`, {
+      method: "GET",
+      schema: z.array(AdminReportEvidenceSchema),
+    });
+  }
+
+  async decideReport(
+    reportId: string,
+    body: AdminReportDecisionBody,
+  ): Promise<AdminReport> {
+    const parsed = AdminReportDecisionBodySchema.parse(body);
+    return this.request(`/admin/reports/${encodeURIComponent(reportId)}/decision`, {
+      method: "POST",
+      body: parsed,
+      schema: AdminReportSchema,
+    });
   }
 
   async moderate(userId: string, body: ModerationBody): Promise<void> {
     const parsed = ModerationBodySchema.parse(body);
-    await this.request<void>(
-      `/admin/users/${encodeURIComponent(userId)}/moderate`,
-      { method: "POST", body: parsed },
+    await this.request(`/admin/users/${encodeURIComponent(userId)}/moderate`, {
+      method: "POST",
+      body: parsed,
+    });
+  }
+
+  async takedownTrip(
+    tripId: string,
+    body: AdminTripTakedownBody = {},
+  ): Promise<void> {
+    const parsed = AdminTripTakedownBodySchema.parse(body);
+    await this.request(`/admin/trips/${encodeURIComponent(tripId)}/takedown`, {
+      method: "POST",
+      body: parsed,
+    });
+  }
+
+  async listPlaces(): Promise<Place[]> {
+    return this.request("/admin/places", {
+      method: "GET",
+      schema: z.array(PlaceSchema),
+    });
+  }
+
+  async createPlace(body: AdminPlaceCreateBody): Promise<Place> {
+    const parsed = AdminPlaceCreateBodySchema.parse(body);
+    return this.request("/admin/places", {
+      method: "POST",
+      body: parsed,
+      schema: PlaceSchema,
+    });
+  }
+
+  async updatePlace(
+    placeId: string,
+    body: AdminPlaceUpdateBody,
+  ): Promise<Place> {
+    const parsed = AdminPlaceUpdateBodySchema.parse(body);
+    return this.request(`/admin/places/${encodeURIComponent(placeId)}`, {
+      method: "PATCH",
+      body: parsed,
+      schema: PlaceSchema,
+    });
+  }
+
+  async deletePlace(placeId: string): Promise<void> {
+    await this.request(`/admin/places/${encodeURIComponent(placeId)}`, {
+      method: "DELETE",
+    });
+  }
+
+  async listPlaceSuggestions(): Promise<PlaceSuggestion[]> {
+    return this.request("/admin/places/suggestions", {
+      method: "GET",
+      schema: z.array(PlaceSuggestionSchema),
+    });
+  }
+
+  async decidePlaceSuggestion(
+    suggestionId: string,
+    body: AdminPlaceSuggestionDecisionBody,
+  ): Promise<{ suggestion: PlaceSuggestion; place?: Place }> {
+    const parsed = AdminPlaceSuggestionDecisionBodySchema.parse(body);
+    return this.request(
+      `/admin/places/suggestions/${encodeURIComponent(suggestionId)}/decision`,
+      {
+        method: "POST",
+        body: parsed,
+        schema: z.object({
+          suggestion: PlaceSuggestionSchema,
+          place: PlaceSchema.optional(),
+        }),
+      },
     );
+  }
+
+  async getSettings(): Promise<AdminSettings> {
+    return this.request("/admin/settings", {
+      method: "GET",
+      schema: AdminSettingsSchema,
+    });
+  }
+
+  async updateSettings(body: AdminSettingsUpdateBody): Promise<AdminSettings> {
+    const parsed = AdminSettingsUpdateBodySchema.parse(body);
+    return this.request("/admin/settings", {
+      method: "PATCH",
+      body: parsed,
+      schema: AdminSettingsSchema,
+    });
+  }
+
+  async getWeeklyStats(): Promise<AdminWeeklyStats> {
+    return this.request("/admin/stats", {
+      method: "GET",
+      schema: AdminWeeklyStatsSchema,
+    });
   }
 
   async listAuditLog(limit?: number): Promise<AuditEntry[]> {
@@ -277,10 +392,10 @@ export class AdminApiClient implements AdminApiClientContract {
       limit !== undefined
         ? `/admin/audit-log?limit=${encodeURIComponent(limit)}`
         : "/admin/audit-log";
-    return this.request<AuditEntry[]>(
-      path,
-      { method: "GET", schema: z.array(AuditEntrySchema) },
-    );
+    return this.request(path, {
+      method: "GET",
+      schema: z.array(AuditEntrySchema),
+    });
   }
 }
 

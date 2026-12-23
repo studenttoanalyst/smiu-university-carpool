@@ -7,7 +7,9 @@ import {
   View,
 } from "react-native";
 import type { ApiClientContract } from "../api/client";
+import type { IconName } from "../assets";
 import { colors, radius, spacing } from "../theme";
+import { Icon } from "../components/Icon";
 import { useStore } from "../components/useStore";
 import { BottomTabs, type MobileTab } from "../components/BottomTabs";
 import { Card, ErrorText, Screen } from "../components/Ui";
@@ -35,25 +37,27 @@ export function NotificationsScreen({
     void store.markAllRead();
   };
 
-  const iconFor = (title: string): { bg: string; glyph: string } => {
+  const iconFor = (
+    title: string,
+  ): { bg: string; icon: IconName; tint: string } => {
     const lower = title.toLowerCase();
     if (lower.includes("accepted") || lower.includes("verification")) {
-      return { bg: colors.mint, glyph: "✓" };
+      return { bg: colors.mint, icon: "check", tint: colors.tealDark };
     }
     if (lower.includes("paused")) {
-      return { bg: "#FDE68A", glyph: "❚❚" };
+      return { bg: colors.pendingBg, icon: "warning", tint: colors.pendingText };
     }
     if (lower.includes("trip")) {
-      return { bg: colors.tint, glyph: "🚗" };
+      return { bg: colors.tint, icon: "vehicleCar", tint: colors.primary };
     }
-    return { bg: colors.tint, glyph: "🔔" };
+    return { bg: colors.tint, icon: "bell", tint: colors.primary };
   };
 
   return (
     <Screen
       footer={
         onNavigateTab ? (
-          <BottomTabs active="rides" onNavigate={onNavigateTab} />
+          <BottomTabs active="home" onNavigate={onNavigateTab} />
         ) : undefined
       }
       footerStyle={styles.tabsFooter}
@@ -97,7 +101,7 @@ export function NotificationsScreen({
                 <View
                   style={[styles.iconCircle, { backgroundColor: icon.bg }]}
                 >
-                  <Text style={styles.iconGlyph}>{icon.glyph}</Text>
+                  <Icon name={icon.icon} size={18} color={icon.tint} />
                 </View>
                 <View style={styles.itemContent}>
                   <View style={styles.itemHeader}>

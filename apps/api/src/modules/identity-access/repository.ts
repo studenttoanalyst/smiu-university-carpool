@@ -96,6 +96,7 @@ export function createInMemoryIdentityRepository(
         gender: input.gender ?? "not_specified",
         department: input.department ?? null,
         semester: input.semester ?? null,
+        adultConfirmed: input.adultConfirmed ?? false,
         createdAt: now,
         updatedAt: now,
       };
@@ -108,6 +109,51 @@ export function createInMemoryIdentityRepository(
       const updated: ProfileRecord = { ...row, ...patch };
       state.profiles.set(userId, updated);
       return cloneProfile(updated);
+    },
+    async deleteUser(_tx, userId) {
+      const existed = state.users.delete(userId);
+      state.profiles.delete(userId);
+      for (const [id, s] of state.sessions.entries()) {
+        if (s.userId === userId) state.sessions.delete(id);
+      }
+      for (const [k, t] of state.terms.entries()) {
+        if (t.userId === userId) state.terms.delete(k);
+      }
+      for (const [id, b] of state.blocks.entries()) {
+        if (b.blockerId === userId || b.blockedId === userId) state.blocks.delete(id);
+      }
+      for (const [id, v] of state.verifications.entries()) {
+        if (v.userId === userId) state.verifications.delete(id);
+      }
+      return existed;
+    },
+    async deleteOtpsByEmail(_tx, email) {
+      let count = 0;
+      for (const [id, row] of state.otps.entries()) {
+        if (row.email === email) {
+          state.otps.delete(id);
+          count += 1;
+        }
+      }
+      return count;
+    },
+    async listVerificationRequestsByUser(_tx, userId) {
+      return [...state.verifications.values()]
+        .filter((row) => row.userId === userId)
+        .map((row) => ({ ...row, createdAt: cloneDate(row.createdAt) }));
+    },
+    async listPendingCardPaths(_tx) {
+      return [...state.verifications.values()]
+        .filter((row) => row.status === "pending" && row.cardFilePath.length > 0)
+        .map((row) => row.cardFilePath);
+    },
+    async countUsers(_tx) {
+      const totalUsers = state.users.size;
+      const verifiedUserIds = new Set<string>();
+      for (const v of state.verifications.values()) {
+        if (v.status === "approved") verifiedUserIds.add(v.userId);
+      }
+      return { totalUsers, verifiedUsers: verifiedUserIds.size };
     },
 
     async insertTermsAcceptance(_tx, input) {
@@ -244,6 +290,12 @@ export function createInMemoryIdentityRepository(
       }
       return relations;
     },
+    async listBlocksByBlocker(_tx, blockerId) {
+      return [...state.blocks.values()]
+        .filter((row) => row.blockerId === blockerId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .map((row) => ({ ...row }));
+    },
     async insertBlock(_tx, input) {
       for (const row of state.blocks.values()) {
         if (
@@ -261,6 +313,16 @@ export function createInMemoryIdentityRepository(
       };
       state.blocks.set(row.id, row);
       return { ...row };
+    },
+    async deleteBlock(_tx, blockerId, blockedId) {
+      let deleted = false;
+      for (const [id, row] of state.blocks.entries()) {
+        if (row.blockerId === blockerId && row.blockedId === blockedId) {
+          state.blocks.delete(id);
+          deleted = true;
+        }
+      }
+      return deleted;
     },
 
     async insertVerificationRequest(_tx, input) {

@@ -1,0 +1,16 @@
+<resources>
+ <color name="paper">#F4F0E8</color>
+ <color name="surface">#FFFFFF</color>
+ <color name="ink">#181A18</color>
+ <color name="ink_muted">#525550</color>
+ <color name="border">#D6D0C4</color>
+ <color name="pine">#1C3B2B</color>
+ <color name="sage">#8F9E8B</color>
+ <color name="terracotta">#EB5E28</color>
+ <color name="terracotta_text">#B23E0E</color>
+ <color name="blush">#ECD8CC</color>
+ <color name="error">#A82A20</color>
+ <color name="error_tint">#F9EAE7</color>
+ <color name="warning">#7A4F08</color>
+ <color name="warning_tint">#FBF2E1</color>
+</resources>

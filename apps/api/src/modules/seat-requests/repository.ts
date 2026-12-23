@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { SeatRequestStatus } from "@smiu/contract";
 
 export const SEAT_REQUEST_EXPIRY_MS = 72 * 60 * 60 * 1000;
+export const MAX_PENDING_SEAT_REQUESTS_PER_USER = 5 as const;
 
 export interface SeatRequestRecord {
   id: string;
@@ -53,6 +54,13 @@ export interface SeatRequestRepository<Tx = unknown> {
   ): Promise<number>;
   listPendingCreatedBefore(tx: Tx, cutoff: Date): Promise<SeatRequestRecord[]>;
   listByStatus(tx: Tx, status: SeatRequestStatus): Promise<SeatRequestRecord[]>;
+  countPendingByRider(tx: Tx, riderId: string): Promise<number>;
+  countAcceptedByTrip(tx: Tx): Promise<Map<string, number>>;
+  countCreatedSince(
+    tx: Tx,
+    since: Date,
+    status?: SeatRequestStatus,
+  ): Promise<number>;
 }
 
 export function createInMemorySeatRequestRepository(): SeatRequestRepository<unknown> & {
@@ -154,6 +162,34 @@ export function createInMemorySeatRequestRepository(): SeatRequestRepository<unk
       return [...state.values()]
         .filter((row) => row.status === status)
         .map(clone);
+    },
+    async countPendingByRider(_tx, riderId) {
+      let count = 0;
+      for (const row of state.values()) {
+        if (row.riderId === riderId && row.status === "pending") count += 1;
+      }
+      return count;
+    },
+    async countAcceptedByTrip(_tx) {
+      const counts = new Map<string, number>();
+      for (const row of state.values()) {
+        if (row.status === "accepted") {
+          counts.set(row.tripId, (counts.get(row.tripId) ?? 0) + 1);
+        }
+      }
+      return counts;
+    },
+    async countCreatedSince(_tx, since, status) {
+      let count = 0;
+      for (const row of state.values()) {
+        if (
+          row.createdAt.getTime() >= since.getTime() &&
+          (status === undefined || row.status === status)
+        ) {
+          count += 1;
+        }
+      }
+      return count;
     },
   };
 }

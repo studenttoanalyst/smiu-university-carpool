@@ -64,6 +64,13 @@ export function createInMemoryTripsRepository(
         .filter((trip) => trip.driverId === driverId)
         .map(cloneTrip);
     },
+    async countActiveTripsByDriver(_tx, driverId) {
+      let count = 0;
+      for (const trip of state.trips.values()) {
+        if (trip.driverId === driverId && trip.status === "active") count += 1;
+      }
+      return count;
+    },
     async listActiveTrips(_tx) {
       return [...state.trips.values()]
         .filter((trip) => trip.status === "active")
@@ -71,6 +78,22 @@ export function createInMemoryTripsRepository(
     },
     async listAllTrips(_tx) {
       return [...state.trips.values()].map(cloneTrip);
+    },
+    async listStaleActiveTrips(_tx, inactiveBefore) {
+      return [...state.trips.values()]
+        .filter(
+          (trip) =>
+            trip.status === "active" &&
+            trip.updatedAt.getTime() <= inactiveBefore.getTime(),
+        )
+        .map(cloneTrip);
+    },
+    async countTripsCreatedSince(_tx, since) {
+      let count = 0;
+      for (const trip of state.trips.values()) {
+        if (trip.createdAt.getTime() >= since.getTime()) count += 1;
+      }
+      return count;
     },
     async updateTrip(_tx, id, patch) {
       const row = state.trips.get(id);
